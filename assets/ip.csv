@@ -1,0 +1,5 @@
+﻿IP地址,端口号,TLS,丢包率,网络延迟,下载速度,出站IP,IP类型,数据中心,源IP位置,地区,城市,ASN号码,ASN组织
+60.249.21.50,8818,true,0%,51ms,-,60.249.21.50,IPv4,TPE,TW,Asia Pacific,Taipei,AS3462,Data Communication Business Group
+220.128.110.108,43,true,0%,56ms,-,220.128.110.108,IPv4,TPE,TW,Asia Pacific,Taipei,AS3462,Data Communication Business Group
+122.116.216.90,995,true,0%,88ms,-,122.116.216.90,IPv4,TPE,TW,Asia Pacific,Taipei,AS3462,Data Communication Business Group
+60.251.232.240,995,true,0%,788ms,-,60.251.232.240,IPv4,KHH,TW,Asia Pacific,Kaohsiung City,AS3462,Data Communication Business Group

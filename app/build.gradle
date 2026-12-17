@@ -1,0 +1,48 @@
+// Android 应用模块构建脚本（对齐 v1 包名/版本/SDK 与打包方式）。
+//
+// 后端以 Go 交叉编译出的可执行 ELF 形式命名为 libcfdata.so 放入
+// app/src/main/jniLibs/arm64-v8a/，由 Java WebView 壳在运行期通过 ProcessBuilder
+// 启动；useLegacyPackaging 确保其按未压缩方式提取到 nativeLibraryDir 可执行。
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "com.cfdata.web"
+    compileSdk 35
+
+    signingConfigs {
+        release {
+            // 签名信息全部来自环境变量（CI Secrets / 本地临时环境），不写入仓库。
+            def storeFilePath = System.getenv("ANDROID_KEYSTORE_FILE")
+            if (storeFilePath) {
+                storeFile file(storeFilePath)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
+    defaultConfig {
+        applicationId "com.cfdata.web"
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        // 版本名由 CI 按发布版本注入，缺省回退 1.0。
+        versionName System.getenv("ANDROID_VERSION_NAME") ?: "1.0"
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // 使用传统打包方式，保证 jniLibs 中的 libcfdata.so 解压后可执行。
+            useLegacyPackaging true
+        }
+    }
+}

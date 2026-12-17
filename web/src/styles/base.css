@@ -1,0 +1,152 @@
+/*
+ * 基础排版与全局可访问性样式。组件样式一律走 scoped + 设计令牌。
+ */
+
+body {
+  font-family: var(--cf-font-sans);
+  font-size: var(--cf-text-md);
+  line-height: var(--cf-leading-normal);
+  color: var(--cf-text);
+  background-color: var(--cf-bg);
+  background-image: radial-gradient(
+    1200px 600px at 100% -10%,
+    var(--cf-bg-glow),
+    transparent 60%
+  );
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  line-height: var(--cf-leading-tight);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+h1 {
+  font-size: var(--cf-text-2xl);
+}
+
+h2 {
+  font-size: var(--cf-text-xl);
+}
+
+h3 {
+  font-size: var(--cf-text-lg);
+}
+
+p {
+  color: var(--cf-text-muted);
+}
+
+code,
+kbd,
+pre,
+samp {
+  font-family: var(--cf-font-mono);
+  font-size: 0.92em;
+}
+
+::selection {
+  background: var(--cf-selection);
+}
+
+/* 滚动条（webkit 与 firefox） */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--cf-border-strong) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--cf-border-strong);
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: var(--cf-radius-full);
+}
+
+/* 键盘焦点始终可见 */
+:focus-visible {
+  outline: 2px solid var(--cf-focus-ring);
+  outline-offset: 2px;
+}
+
+/* 通用工具类 */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/*
+ * 配置页表单栅格：所有普通字段按同一套等宽列排布，窄屏自动单列。
+ *
+ * 使用 auto-fill 而非 auto-fit：auto-fit 会折叠空列，导致仅有两个字段的栅格
+ * 被拉伸为半行宽，与同页三列栅格的长短不一致；auto-fill 保留空列轨道，
+ * 使同一栅格（以及不同行/不同卡片）内的字段列宽始终一致。min(260px,100%)
+ * 防止窄容器横向溢出；子项 min-width:0 让长内容不撑破轨道。
+ */
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: var(--cf-space-4);
+  align-items: start;
+}
+
+.settings-grid > * {
+  min-width: 0;
+}
+
+/* 需要独占整行的字段（如长路径/URL）。 */
+.settings-grid__wide {
+  grid-column: 1 / -1;
+}
+
+/* 窄屏（≤560px）：无论容器能否容纳两列，表单控件统一整行铺满。 */
+@media (max-width: 560px) {
+  .settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 视图通用骨架 */
+.view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cf-space-5);
+}
+
+.view__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cf-space-2);
+}
+
+.view__head p {
+  max-width: 60ch;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

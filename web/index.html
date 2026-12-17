@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="CFData-Web 网络质量检测与优选结果管理" />
+    <meta name="cfdata-version" content="__CFDATA_VERSION__" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!--
+      主题首帧：在样式与应用加载前写入 data-theme，避免深色偏好下闪白。
+      与 src/stores/theme.ts 的 THEME_STORAGE_KEY / resolveTheme 逻辑保持一致，
+      修改键名或解析规则时必须同步两处。
+    -->
+    <script>
+      ;(function () {
+        try {
+          var stored = window.localStorage.getItem('cfdata.theme')
+          var mode = stored === 'light' || stored === 'dark' || stored === 'auto' ? stored : 'auto'
+          var prefersDark =
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches
+          document.documentElement.dataset.theme =
+            mode === 'auto' ? (prefersDark ? 'dark' : 'light') : mode
+        } catch (error) {
+          // localStorage 不可用时保持默认 light，由 theme store 初始化兜底。
+        }
+      })()
+    </script>
+    <title>CFData-WEB</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

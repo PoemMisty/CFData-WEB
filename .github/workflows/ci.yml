@@ -1,0 +1,171 @@
+name: CI
+
+# 触发范围：仅分支 push（所有分支）与 pull_request；显式限定 branches 以排除 tag push，
+# tag 发布由 release.yml 负责。
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+
+env:
+  CGO_ENABLED: 0
+
+# 默认最小权限：CI 只读仓库内容，不创建/修改 Release 或其它资源。
+permissions:
+  contents: read
+
+# 同一分支/PR 的旧运行在新提交到来时取消，避免堆积与资源浪费。
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # 内嵌根证书包不入库，go:embed 需要它存在；所有 Go 编译/测试前必须先下载。
+      - name: Fetch CA bundle
+        run: ./scripts/fetch-ca.sh --force
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.4"
+
+      # 先构建前端，产出 internal/webui/dist，供后续 Go build 的 go:embed 使用。
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Frontend install
+        working-directory: web
+        run: npm ci
+
+      - name: Frontend typecheck
+        working-directory: web
+        run: npm run typecheck
+
+      - name: Frontend test
+        working-directory: web
+        run: npm run test
+
+      - name: Frontend build
+        working-directory: web
+        run: npm run build
+
+      # Android 后端交叉编译冒烟（不签名、不产出 APK）：在 checkout/fetch-ca/前端构建后，
+      # 捕获 GOOS=android 构建回归；实际签名 APK 由 release.yml 的 android-apk job 负责。
+      - name: Android backend cross-compile smoke
+        env:
+          GOOS: android
+          GOARCH: arm64
+          CGO_ENABLED: "0"
+        run: go build -o /dev/null ./cmd/cfdata
+
+      # iOS 后端冒烟：先交叉编译 darwin/arm64，再用 Go 工具 cmd/ios-patch 打补丁并校验文件类型。
+      # 依赖上方已下载 CA 与已构建前端 dist（go:embed）。
+      - name: iOS backend patch smoke
+        run: |
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 \
+            go build -trimpath -buildvcs=false -o /tmp/cfdata-darwin-arm64 ./cmd/cfdata
+          CGO_ENABLED=0 go build -o /tmp/ios-patch ./cmd/ios-patch
+          /tmp/ios-patch /tmp/cfdata-darwin-arm64 /tmp/cfdata-ios-arm64
+          file /tmp/cfdata-ios-arm64
+          # 真正校验 platform==2、无 /Versions/ 路径且全部 code slot 匹配
+          # （nSpecialSlots=0）；file 仅作信息。
+          /tmp/ios-patch --verify-only /tmp/cfdata-ios-arm64
+          # 反向证明校验有效：未补丁的 darwin 产物必须无法通过 iOS 校验。
+          if /tmp/ios-patch --verify-only /tmp/cfdata-darwin-arm64; then
+            echo "::error::未补丁的 darwin 产物不应通过 iOS 校验"
+            exit 1
+          fi
+
+      - name: Format check
+        run: |
+          files="$(gofmt -l .)"
+          if [ -n "$files" ]; then
+            echo "以下文件未通过 gofmt："
+            echo "$files"
+            exit 1
+          fi
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        # 全局 env 为 CGO_ENABLED=0（供 build/vet）；-race 需要 cgo，故步骤级覆盖为 1。
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race ./...
+
+  e2e:
+    # E2E 独立 job：需要浏览器与独占端口，避免拖慢/干扰 build-test。
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Frontend install
+        working-directory: web
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      # test:e2e 的 webServer 会先 npm run build 再以 vite preview 提供 dist，
+      # 默认端口 4173；CI runner 独占，无需 E2E_PORT。
+      - name: E2E
+        working-directory: web
+        run: npm run test:e2e
+
+  lint:
+    # 脚本与工作流静态检查独立成 job：不编译 Go、不跑前端，快速失败。
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # runner 固定为 linux/amd64；shellcheck 使用 runner 预装版本，
+      # 先打印版本以便追溯对 runner 的假设；任一告警即失败。
+      - name: Shellcheck
+        run: |
+          shellcheck --version
+          shellcheck scripts/*.sh
+
+      # 不依赖 Go 工具链：下载固定版本 actionlint linux/amd64 二进制，
+      # 校验 SHA-256 后解压到 /tmp，保证不同时间/环境下的检查结果可复现。
+      - name: Install actionlint
+        run: |
+          version="1.7.12"
+          url="https://github.com/rhysd/actionlint/releases/download/v${version}/actionlint_${version}_linux_amd64.tar.gz"
+          sha256="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+          curl -fsSL --retry 3 -o /tmp/actionlint.tar.gz "$url"
+          echo "${sha256}  /tmp/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
+          /tmp/actionlint --version
+
+      # 在仓库根执行，默认扫描 .github/workflows/ 下全部工作流；
+      # run: 内嵌脚本由 actionlint 调用 shellcheck 一并检查。
+      - name: Actionlint
+        run: /tmp/actionlint

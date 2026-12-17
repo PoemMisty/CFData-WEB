@@ -1,0 +1,206 @@
+/*
+ * CFData 设计令牌。
+ *
+ * 全部视觉变量集中在此，组件只消费令牌，不硬编码颜色/间距。
+ * 主题通过 <html data-theme="light|dark"> 切换，auto 模式由 theme store 解析后写入。
+ */
+
+:root {
+  color-scheme: light;
+
+  /* 基础色（全新 indigo/teal 品牌，不复用 v1 配色） */
+  --cf-bg: #f4f6fc;
+  --cf-bg-glow: rgba(79, 70, 229, 0.1);
+  --cf-surface: #ffffff;
+  --cf-surface-alt: #eef1f9;
+  --cf-elevated: #ffffff;
+  --cf-text: #1a2038;
+  --cf-text-muted: #5b6580;
+  --cf-border: #dbe1ef;
+  --cf-border-strong: #c2cbe0;
+  /*
+   * 专用控件边框：对 --cf-surface 实测 ≥3:1（WCAG 1.4.11），仅供 input/select/textarea
+   * 等可交互控件轮廓；装饰性 --cf-border/--cf-border-strong 保持原观感，不用于控件。
+   * 浅色 base #8892a4 ≈3.14:1；hover #6f7a8f ≈4.32:1（更深，提供明显悬停反馈）。
+   */
+  --cf-border-control: #8892a4;
+  --cf-border-control-hover: #6f7a8f;
+  /*
+   * 加载圆环（UiSpinner）：默认轨道对 surface/page 均 ≥3:1，实心主色/危险按钮
+   * 轨道对按钮背景 ≥3:1（浅色实测主色 3.87:1、危险 4.61:1）；顶弧使用对应
+   * contrast 前景色，保证 loading 状态明暗主题均满足 WCAG 1.4.11 非文本对比度。
+   */
+  --cf-spinner-arc: var(--cf-primary);
+  --cf-spinner-track: #6f7a8f;
+  --cf-spinner-track-on-solid: #c2cbe0;
+
+  /* 语义色 */
+  --cf-primary: #4f46e5;
+  --cf-primary-hover: #4338ca;
+  --cf-primary-active: #3730a3;
+  --cf-primary-contrast: #ffffff;
+  --cf-primary-soft: rgba(79, 70, 229, 0.12);
+  /* 开关 ON 轨道：白色拇指对其 ≥3:1（WCAG 1.4.11），浅色沿用主色。 */
+  --cf-switch-on: #4f46e5;
+
+  /*
+   * 语义前景色按 WCAG AA 正文标准（≥4.5:1）选定：
+   * success/warning/danger/info 作为 12px 徽标文字叠加在各自 soft 背景上仍需达标。
+   * soft 令牌保持浅色混合，勿直接用于正文；中性徽标使用 --cf-text-muted。
+   */
+  --cf-success: #0b6b52;
+  --cf-success-soft: rgba(15, 157, 118, 0.14);
+  --cf-warning: #7a4f0a;
+  --cf-warning-soft: rgba(183, 121, 31, 0.16);
+  --cf-danger: #a3202b;
+  --cf-danger-soft: rgba(214, 69, 80, 0.14);
+  /* danger 实心按钮文字：白字对新 danger 背景 ≥7:1。 */
+  --cf-danger-contrast: #ffffff;
+  --cf-info: #0a5a72;
+  --cf-info-soft: rgba(14, 124, 156, 0.14);
+
+  /* 遮罩与控件 */
+  --cf-overlay: rgba(8, 12, 24, 0.55);
+  --cf-control-knob: #ffffff;
+  /*
+   * 结果表整行合格/不合格蒙版：仅官方详细测试表与非标结果表使用。
+   * 合格为淡绿色系、不合格为琥珀色系，直接绘制在 td 背景层（位于内容下方），
+   * 不遮挡文字/链接/徽标；参考 v1 row-qualified/row-unqualified 观感并适配 v2 主题。
+   * 浅色下与主色/弱化文字/官方成功与危险徽标组合实测均 ≥4.5:1。
+   */
+  --cf-row-qualified-mask: rgba(16, 185, 129, 0.12);
+  --cf-row-unqualified-mask: rgba(245, 158, 11, 0.1);
+
+  /* 焦点与选中 */
+  --cf-focus-ring: rgba(79, 70, 229, 0.45);
+  --cf-selection: rgba(79, 70, 229, 0.22);
+
+  /* 间距刻度（4px 基准） */
+  --cf-space-1: 4px;
+  --cf-space-2: 8px;
+  --cf-space-3: 12px;
+  --cf-space-4: 16px;
+  --cf-space-5: 24px;
+  --cf-space-6: 32px;
+  --cf-space-7: 40px;
+  --cf-space-8: 48px;
+  --cf-space-9: 64px;
+
+  /* 圆角 */
+  --cf-radius-xs: 6px;
+  --cf-radius-sm: 8px;
+  --cf-radius-md: 12px;
+  --cf-radius-lg: 16px;
+  --cf-radius-xl: 24px;
+  --cf-radius-full: 999px;
+
+  /* 字体 */
+  --cf-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, "Noto Sans SC", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  --cf-font-mono: "SFMono-Regular", ui-monospace, SFMono-Regular, Menlo,
+    Consolas, "Liberation Mono", monospace;
+  --cf-text-xs: 12px;
+  --cf-text-sm: 13px;
+  --cf-text-md: 15px;
+  --cf-text-lg: 18px;
+  --cf-text-xl: 22px;
+  --cf-text-2xl: 28px;
+  --cf-leading-tight: 1.25;
+  --cf-leading-normal: 1.6;
+
+  /* 阴影 */
+  --cf-shadow-sm: 0 1px 2px rgba(20, 28, 51, 0.06);
+  --cf-shadow-md: 0 8px 24px rgba(20, 28, 51, 0.1);
+  --cf-shadow-lg: 0 20px 48px rgba(20, 28, 51, 0.18);
+
+  /* 层级 */
+  --cf-z-header: 100;
+  --cf-z-dock: 150;
+  --cf-z-drawer: 200;
+  --cf-z-modal: 300;
+  --cf-z-toast: 400;
+
+  /* 过渡 */
+  --cf-transition-fast: 120ms ease;
+  --cf-transition-base: 200ms ease;
+
+  /* 布局 */
+  --cf-header-height: 64px;
+  --cf-content-max: 1180px;
+
+  /* 响应式断点（媒体查询不能使用 var，文档化供组件按字面量使用）：
+   * --cf-bp-sm: 640px; --cf-bp-md: 720px; --cf-bp-nav: 960px; --cf-bp-lg: 1024px;
+   * 组件中 @media 必须写字面量，并注明与对应令牌保持一致。
+   */
+  --cf-bp-sm: 640px;
+  --cf-bp-md: 720px;
+  --cf-bp-nav: 960px;
+  --cf-bp-lg: 1024px;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --cf-bg: #0b1020;
+  --cf-bg-glow: rgba(129, 140, 248, 0.16);
+  --cf-surface: #141b30;
+  --cf-surface-alt: #1b2440;
+  --cf-elevated: #1e2947;
+  --cf-text: #e9edf9;
+  --cf-text-muted: #9aa6c2;
+  --cf-border: #2a3554;
+  --cf-border-strong: #3b4870;
+  /*
+   * 暗色控件边框：对 #141b30 surface 实测 ≥3:1。
+   * base #616d8a ≈3.31:1；hover #7a86a3 ≈4.69:1（更亮，提供明显悬停反馈）。
+   */
+  --cf-border-control: #616d8a;
+  --cf-border-control-hover: #7a86a3;
+  /* 暗色加载圆环：实心按钮轨道 #2c365a 对主色 3.95:1、危险色 4.50:1。 */
+  --cf-spinner-arc: var(--cf-primary);
+  --cf-spinner-track: #7a86a3;
+  --cf-spinner-track-on-solid: #2c365a;
+
+  --cf-primary: #818cf8;
+  --cf-primary-hover: #a5b4fc;
+  --cf-primary-active: #c7d2fe;
+  --cf-primary-contrast: #0b1020;
+  --cf-primary-soft: rgba(129, 140, 248, 0.18);
+  /* 暗色主色偏亮，白拇指对比不足 3:1；开关 ON 轨道改用更深的品牌靛蓝。 */
+  --cf-switch-on: #6366f1;
+
+  --cf-success: #34d3a6;
+  --cf-success-soft: rgba(52, 211, 166, 0.16);
+  --cf-warning: #f3bd63;
+  --cf-warning-soft: rgba(243, 189, 99, 0.18);
+  --cf-danger: #f47b84;
+  /*
+   * 暗色危险徽标背景：原 0.18 叠加琥珀不合格行蒙版后对比度 <4.5:1；
+   * 收敛到 0.14 后与行蒙版组合实测 4.67:1（危险文字 #f47b84），仍保持粉红警示感。
+   */
+  --cf-danger-soft: rgba(244, 123, 132, 0.14);
+  /* 暗色下 danger 为浅粉，使用深色前景保证对比度。 */
+  --cf-danger-contrast: #1b0a10;
+  --cf-info: #4cc4e0;
+  --cf-info-soft: rgba(76, 196, 224, 0.18);
+
+  /* 遮罩与控件 */
+  --cf-overlay: rgba(3, 6, 14, 0.66);
+  --cf-control-knob: #f8faff;
+
+  /*
+   * 暗色结果表蒙版：保持绿色/琥珀色区分，同时降低透明度，避免抬亮底色后
+   * 主色链接（#818cf8）与官方危险徽标对比度跌破 4.5:1。
+   * 与合格/不合格徽标组合实测最低 4.67:1（danger badge）；浅色令牌保持原值。
+   */
+  --cf-row-qualified-mask: rgba(52, 211, 166, 0.1);
+  --cf-row-unqualified-mask: rgba(243, 189, 99, 0.06);
+
+  --cf-focus-ring: rgba(129, 140, 248, 0.6);
+  --cf-selection: rgba(129, 140, 248, 0.3);
+
+  --cf-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --cf-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --cf-shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.6);
+}

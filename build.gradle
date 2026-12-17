@@ -1,0 +1,5 @@
+// 根工程构建脚本：仅声明 Android Gradle Plugin 版本，具体配置见 app/build.gradle。
+// 对齐 v1：AGP 8.7.3，CI 使用 Gradle 8.10.2（通过 gradle/actions/setup-gradle 提供）。
+plugins {
+    id "com.android.application" version "8.7.3" apply false
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 浅色主题：无 ActionBar，状态栏文字深色，强调色与前端主色一致。 -->
+<resources>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">#2563eb</item>
+    </style>
+</resources>

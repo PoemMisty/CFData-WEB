@@ -1,0 +1,511 @@
+name: Release
+
+# 发布流水线：推送 v* tag 或手动 dispatch 触发。
+# 产物包括桌面 6 目标（linux/darwin/windows × amd64/arm64）、Android arm64 签名 APK
+# 与 iOS arm64 后端（darwin/arm64 编译后打 Mach-O 补丁并做 ad-hoc 重签；
+# 不含 ObjC 壳/IPA/分发签名）。
+# 发布前应确保该提交已通过 CI（本工作流只构建/校验/发布，不重复测试）。
+# Android 签名使用 4 个 Secrets：ANDROID_KEYSTORE_BASE64、ANDROID_KEYSTORE_PASSWORD、
+# ANDROID_KEY_ALIAS、ANDROID_KEY_PASSWORD；缺失时 android-apk job 明确失败。
+# 仅使用自动提供的 GITHUB_TOKEN 执行发布。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '发布版本/ tag（按原样注入与发布，如 v2.0.0）'
+        required: false
+        default: 'v2.0.0'
+        type: string
+      prerelease:
+        description: '是否标记为预发布'
+        required: false
+        default: false
+        type: boolean
+
+# 默认最小权限：仅 `release` job 需要创建/更新 Release 与上传资产的写权限，
+# 其余构建 job 一律只读仓库内容。
+permissions:
+  contents: read
+
+# 防止同一版本并发重复发布：排队而非取消，避免上传中断。
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  lint:
+    # 发布前先做脚本与工作流静态检查，避免带病进入构建/发布。
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # runner 固定为 linux/amd64；shellcheck 使用 runner 预装版本，
+      # 先打印版本以便追溯对 runner 的假设；任一告警即失败。
+      - name: Shellcheck
+        run: |
+          shellcheck --version
+          shellcheck scripts/*.sh
+
+      # 不依赖 Go 工具链：下载固定版本 actionlint linux/amd64 二进制，
+      # 校验 SHA-256 后解压到 /tmp，保证检查结果可复现。
+      - name: Install actionlint
+        run: |
+          version="1.7.12"
+          url="https://github.com/rhysd/actionlint/releases/download/v${version}/actionlint_${version}_linux_amd64.tar.gz"
+          sha256="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+          curl -fsSL --retry 3 -o /tmp/actionlint.tar.gz "$url"
+          echo "${sha256}  /tmp/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
+          /tmp/actionlint --version
+
+      # 在仓库根执行，扫描 .github/workflows/ 下全部工作流；
+      # run: 内嵌脚本由 actionlint 调用 shellcheck 一并检查。
+      - name: Actionlint
+        run: /tmp/actionlint
+
+  android-apk:
+    # Android arm64 签名 APK：Go 后端交叉编译为可执行 ELF 命名 libcfdata.so，
+    # 由 Java WebView 壳启动；Gradle assembleRelease 产出签名 APK。
+    name: Android APK
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # compileSdk 35 需要 android-35 平台与 build-tools 35.0.0。
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          # setup-android 按空格切分包名：sdkmanager 包 ID 本身含分号，故这里用空格分隔多个包。
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.10.2'
+
+      # tag push 用 ref_name；dispatch 用输入 version（trim 后非空，不强制 v 前缀）。
+      - name: Resolve version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            raw="$INPUT_VERSION"
+          else
+            raw="$REF_NAME"
+          fi
+          # 去除首尾空白（含尾部换行）；内部 CR/LF 等非法字符由下方字符集校验拒绝，
+          # 避免多行输入注入 GITHUB_OUTPUT。校验在写 output 之前完成。
+          version=$(printf '%s' "$raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+          case "$version" in
+            ''|*[!0-9A-Za-z._-]*)
+              echo "::error::版本号非法（仅允许 0-9A-Za-z._-，可带 v 前缀）"
+              exit 1
+              ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # 内嵌根证书包不入库，go:embed 需要它存在；Android 构建前强制下载。
+      - name: Fetch CA bundle
+        run: ./scripts/fetch-ca.sh --force
+
+      # go:embed 需要 internal/webui/dist，先构建前端。
+      - name: Frontend install
+        working-directory: web
+        run: npm ci
+
+      - name: Frontend build
+        working-directory: web
+        run: npm run build
+
+      # v2 入口为 ./cmd/cfdata；交叉编译为 Android arm64 可执行 ELF，
+      # 命名为 libcfdata.so 放入 jniLibs，供 WebView 壳 ProcessBuilder 启动。
+      - name: Build Android backend
+        env:
+          GOOS: android
+          GOARCH: arm64
+          CGO_ENABLED: '0'
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          go build -trimpath \
+            -ldflags "-s -w -X main.version=${VERSION}" \
+            -o app/src/main/jniLibs/arm64-v8a/libcfdata.so ./cmd/cfdata
+          file app/src/main/jniLibs/arm64-v8a/libcfdata.so
+
+      # 从 Secrets 解码签名 keystore；缺失或为空时明确失败，绝不产出未签名 APK。
+      - name: Prepare Release Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 secret is required for release APK signing."
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/cfdata-release.keystore"
+          if [ ! -s "$RUNNER_TEMP/cfdata-release.keystore" ]; then
+            echo "::error::解码后的 keystore 为空，请检查 ANDROID_KEYSTORE_BASE64。"
+            exit 1
+          fi
+
+      - name: Build release APK
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/cfdata-release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_VERSION_NAME: ${{ steps.version.outputs.version }}
+        run: gradle assembleRelease --no-daemon
+
+      # 校验 APK 确实打包了后端 ELF，避免壳启动时找不到 libcfdata.so。
+      - name: Verify APK Contains Backend
+        run: |
+          unzip -l app/build/outputs/apk/release/app-release.apk | tee "$RUNNER_TEMP/apk-contents.txt"
+          grep -q "lib/arm64-v8a/libcfdata.so" "$RUNNER_TEMP/apk-contents.txt"
+          unzip -l app/build/outputs/apk/release/app-release.apk "lib/arm64-v8a/libcfdata.so"
+
+      - name: Prepare APK Asset
+        run: |
+          mkdir -p release_assets
+          cp app/build/outputs/apk/release/app-release.apk release_assets/cfdata-android-arm64.apk
+          cd release_assets
+          sha256sum cfdata-android-arm64.apk | awk '{print $1}' > cfdata-android-arm64.apk.sha256
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: asset-android-arm64-apk
+          path: release_assets/*
+
+  ios-backend:
+    # iOS arm64 后端：Go 无 cgo 不能直接以 iOS 为目标，先交叉编译 darwin/arm64，
+    # 再用 Go 工具 cmd/ios-patch（internal/iosmacho）把 LC_BUILD_VERSION 改为 iOS
+    # 并重写 framework 路径。
+    # 本 job 只产出后端可执行文件，不构建 ObjC 壳、不生成 IPA、不做分发签名/真机验证
+    # （补丁脚本仍执行 ad-hoc 重签）。
+    name: iOS backend
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # tag push 用 ref_name；dispatch 用输入 version（trim 后非空，不强制 v 前缀）。
+      - name: Resolve version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            raw="$INPUT_VERSION"
+          else
+            raw="$REF_NAME"
+          fi
+          # 去除首尾空白（含尾部换行）；内部 CR/LF 等非法字符由下方字符集校验拒绝，
+          # 避免多行输入注入 GITHUB_OUTPUT。校验在写 output 之前完成。
+          version=$(printf '%s' "$raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+          case "$version" in
+            ''|*[!0-9A-Za-z._-]*)
+              echo "::error::版本号非法（仅允许 0-9A-Za-z._-，可带 v 前缀）"
+              exit 1
+              ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # 内嵌根证书包不入库，go:embed 需要它存在；构建前强制下载。
+      - name: Fetch CA bundle
+        run: ./scripts/fetch-ca.sh --force
+
+      # go:embed 需要 internal/webui/dist，先构建前端。
+      - name: Frontend install
+        working-directory: web
+        run: npm ci
+
+      - name: Frontend build
+        working-directory: web
+        run: npm run build
+
+      # v2 入口为 ./cmd/cfdata；目标仍先写成 darwin/arm64，再交给补丁脚本改平台。
+      - name: Build darwin/arm64 backend
+        env:
+          GOOS: darwin
+          GOARCH: arm64
+          CGO_ENABLED: '0'
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          go build -trimpath -buildvcs=false \
+            -ldflags "-s -w -X main.version=${VERSION}" \
+            -o cfdata-darwin-arm64 ./cmd/cfdata
+          file cfdata-darwin-arm64
+
+      - name: Patch Mach-O for iOS
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go build -o /tmp/ios-patch ./cmd/ios-patch
+          /tmp/ios-patch cfdata-darwin-arm64 cfdata-ios-arm64
+          file cfdata-ios-arm64
+          # 真正校验 platform==2、无 /Versions/ 路径且全部 code slot 匹配
+          # （nSpecialSlots=0）；file 仅作信息。
+          /tmp/ios-patch --verify-only cfdata-ios-arm64
+
+      - name: Prepare iOS Asset
+        run: |
+          mkdir -p release_assets
+          mv cfdata-ios-arm64 release_assets/
+          cd release_assets
+          sha256sum cfdata-ios-arm64 | awk '{print $1}' > cfdata-ios-arm64.sha256
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: asset-ios-arm64
+          path: release_assets/*
+
+  release:
+    name: Release
+    # 等待静态检查、Android APK 与 iOS 后端完成，再与桌面产物一起发布。
+    needs: [lint, android-apk, ios-backend]
+    runs-on: ubuntu-latest
+    # 仅本 job 需要写权限：创建/更新 Release、上传资产。同 run 内
+    # download-artifact 使用 runner 运行时令牌，无需额外 actions scope。
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # dispatch 构建当前提交；tag push 构建 tag 指向的提交。
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # go:embed 需要 internal/webui/dist，先构建前端。
+      - name: Frontend install
+        working-directory: web
+        run: npm ci
+
+      - name: Frontend build
+        working-directory: web
+        run: npm run build
+
+      # tag push 用 ref_name；dispatch 用输入 version（trim 后非空，不强制 v 前缀）。
+      - name: Resolve version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            raw="$INPUT_VERSION"
+          else
+            raw="$REF_NAME"
+          fi
+          # 去除首尾空白（含尾部换行）；内部 CR/LF 等非法字符由下方字符集校验拒绝，
+          # 避免多行输入注入 GITHUB_OUTPUT。校验在写 output 之前完成。
+          version=$(printf '%s' "$raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+          case "$version" in
+            ''|*[!0-9A-Za-z._-]*)
+              echo "::error::版本号非法（仅允许 0-9A-Za-z._-，可带 v 前缀）"
+              exit 1
+              ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # 内嵌根证书包不入库，发布构建前必须下载，供 go:embed 使用。
+      - name: Fetch CA bundle
+        run: ./scripts/fetch-ca.sh --force
+
+      # 版本按原样注入（如 v2.0.0）；脚本输出 v1 同名产物与 *.sha256/SHA256SUMS。
+      - name: Build release artifacts
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./scripts/build-release.sh --all "$VERSION"
+
+      # 桌面校验逻辑保持不变：先校验 SHA256SUMS 与各 .sha256，再合入 Android APK。
+      - name: Verify checksums
+        run: |
+          test -f dist/SHA256SUMS
+          ( cd dist && sha256sum -c SHA256SUMS )
+          for f in dist/*.sha256; do
+            base="${f%.sha256}"
+            expected="$(cat "$f")"
+            actual="$(sha256sum "$base" | awk '{print $1}')"
+            if [ "$expected" != "$actual" ]; then
+              echo "::error::校验失败: $base"
+              exit 1
+            fi
+          done
+
+      # 下载 android-apk job 上传的 APK 与 .sha256 到 dist/，随 Release 一并发布。
+      - name: Download Android APK
+        uses: actions/download-artifact@v8
+        with:
+          name: asset-android-arm64-apk
+          path: dist
+
+      - name: Verify Android checksum
+        run: |
+          test -f dist/cfdata-android-arm64.apk
+          test -f dist/cfdata-android-arm64.apk.sha256
+          expected="$(cat dist/cfdata-android-arm64.apk.sha256)"
+          actual="$(sha256sum dist/cfdata-android-arm64.apk | awk '{print $1}')"
+          if [ "$expected" != "$actual" ]; then
+            echo "::error::Android APK 校验失败"
+            exit 1
+          fi
+
+      # 下载 ios-backend job 上传的 iOS 后端与 .sha256 到 dist/，随 Release 一并发布。
+      - name: Download iOS backend
+        uses: actions/download-artifact@v8
+        with:
+          name: asset-ios-arm64
+          path: dist
+
+      - name: Verify iOS checksum
+        run: |
+          test -f dist/cfdata-ios-arm64
+          test -f dist/cfdata-ios-arm64.sha256
+          expected="$(cat dist/cfdata-ios-arm64.sha256)"
+          actual="$(sha256sum dist/cfdata-ios-arm64 | awk '{print $1}')"
+          if [ "$expected" != "$actual" ]; then
+            echo "::error::iOS 后端校验失败"
+            exit 1
+          fi
+
+      # 记录发布构建时间（Asia/Shanghai）并写入 GITHUB_OUTPUT，供 Release 公告模板使用。
+      - name: Get build time
+        id: time
+        run: |
+          build_time=$(TZ=Asia/Shanghai date +'%Y-%m-%d %H:%M:%S %z')
+          echo "build_time=$build_time" >> "$GITHUB_OUTPUT"
+
+      # 与 v1 相同的变更日志生成逻辑：查找上一个非 draft Release（正式版按 prerelease
+      # 过滤），生成 compare 链接与提交列表；输出名沿用 v1 大写形式。tag 不存在时回退
+      # 到首次发布文案。
+      - name: Generate changelog
+        id: changelog
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          CURRENT_SHA: ${{ github.sha }}
+          CURRENT_PRERELEASE: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.prerelease == 'true') || contains(steps.version.outputs.version, '-') }}
+        run: |
+          git fetch --tags --force
+
+          previous_tag="$(gh api "repos/${GITHUB_REPOSITORY}/releases" \
+            --jq '[.[] | select(.draft == false and .tag_name != env.VERSION and (env.CURRENT_PRERELEASE == "true" or .prerelease == false))][0].tag_name // ""')"
+
+          if [ -n "$previous_tag" ] && git rev-parse "$previous_tag^{commit}" >/dev/null 2>&1; then
+            changelog="$(git log --no-merges --pretty=format:'- %s (%h)' "$previous_tag..$CURRENT_SHA")"
+            if [ -z "$changelog" ]; then
+              changelog="- 本次没有新增提交"
+            fi
+            compare_url="https://github.com/${GITHUB_REPOSITORY}/compare/${previous_tag}...${VERSION}"
+            compare_link="[${previous_tag}...${VERSION}](${compare_url})"
+          else
+            previous_tag=""
+            compare_url=""
+            compare_link="无"
+            changelog="- 首次发布，未找到上一个 Release 基准"
+          fi
+
+          {
+            echo "PREVIOUS_TAG=$previous_tag"
+            echo "COMPARE_URL=$compare_url"
+            echo "COMPARE_LINK=$compare_link"
+            echo "CHANGELOG<<EOF"
+            printf '%s\n' "$changelog"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      # 与 v1 相同：softprops/action-gh-release 创建或更新 Release 并上传 dist/*。
+      # 使用 V1 风格中文模板，关闭 generate_release_notes 避免 GitHub 自动追加英文说明。
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: CFData-WEB Release ${{ steps.version.outputs.version }}
+          tag_name: ${{ steps.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          body: |
+            ## ${{ steps.version.outputs.version }} 发布说明
+
+            构建时间：${{ steps.time.outputs.build_time }}
+
+            构建方式：GitHub Actions
+
+            上一个版本：${{ steps.changelog.outputs.PREVIOUS_TAG || '无' }}
+
+            对比变更：${{ steps.changelog.outputs.COMPARE_LINK }}
+
+            ### 本次变更
+
+            ${{ steps.changelog.outputs.CHANGELOG }}
+
+            ---
+
+            采用 GitHub Actions 自动构建。
+
+            支持 macOS / Windows / Linux（ARM64、AMD64）。
+
+            支持 Android（ARM64 APK）。
+
+            支持 iOS 后端（ARM64）。
+          files: dist/*
+          fail_on_unmatched_files: true
+          generate_release_notes: false
+          prerelease: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.prerelease == 'true') || contains(steps.version.outputs.version, '-') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

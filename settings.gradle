@@ -1,0 +1,21 @@
+// Gradle 设置：声明插件/依赖仓库，并仅包含 app 模块。
+// 与 v1 保持一致，便于 CI 直接执行 `gradle assembleRelease --no-daemon`。
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    // 禁止模块自行声明仓库，统一由这里管理，避免依赖来源漂移。
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "CFDataWEBAPK"
+include ":app"

@@ -1,0 +1,70 @@
+# Build and release outputs
+/release_assets/
+/dist/
+/build/
+/cfdata
+/cfdata-*
+# Android/Gradle 构建产物（libcfdata.so 由下方 *.so 忽略，.gitkeep 入库）
+/app/build/
+/.gradle/
+/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+coverage.out
+*.coverprofile
+*.log
+*.out
+
+# Environment and secrets
+.env
+.env.*
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
+
+# Binaries
+*.exe
+*.so
+*.dylib
+
+# Frontend dependencies
+node_modules/
+
+# Playwright 运行产物
+web/test-results/
+web/playwright-report/
+
+# Runtime data / generated results
+assets/GeoLite2-ASN.mmdb
+# 内嵌根证书包由 scripts/fetch-ca.sh 在构建/测试前下载，不入库。
+internal/netx/ca-certificates.crt
+internal/netx/ca-certificates.crt.tmp.*
+cfdata-config.json
+ip.txt
+ips-v4.txt
+ips-v6.txt
+*_failures.csv
+/*-scan.csv
+/*-test.csv
+/*-official.csv
+/*-nsb.csv
+
+# Tooling state
+__pycache__/
+*.pyc
+.opencode/
+
+# 本地维护文档（不入库；见 AGENTS.md 文档策略，文件保留磁盘）
+/docs/*.md
+!/docs/TECHNICAL.md
+/assets/README.md
+/deploy/README.md
+/platform/README.md
+/scripts/README.md
+/web/README.md
