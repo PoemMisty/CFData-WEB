@@ -38,6 +38,9 @@ platform/            # 平台说明与构建契约
 scripts/             # 构建 / 发布 / 证书辅助脚本
 deploy/              # cron-only 部署说明
 docs/                # 技术文档（TECHNICAL.md 入库；其余本地维护不入库）
+Dockerfile           # 多阶段多架构镜像构建（前端构建 + Go 静态编译 + 最小运行时）
+.dockerignore        # 镜像构建上下文排除规则
+docker/              # 容器入口脚本（data 卷初始化与二进制同步）
 ```
 
 构建产物 `internal/webui/dist/*`（除占位 `dist/.gitkeep`）、`dist/`、根 `cfdata`、
@@ -46,7 +49,7 @@ docs/                # 技术文档（TECHNICAL.md 入库；其余本地维护�
 ## 2. 环境要求
 
 - Go **1.27.4**（常见路径 `/usr/local/go/bin/go`）。
-- 前端需要 Node.js **20+**。
+- 前端需要 Node.js **22.22+ 或 24.15+**（推荐 24 LTS；CI 与镜像构建使用 24）。
 - Linux 可完成桌面 6 目标与 Android / iOS 后端交叉编译；iOS 后端补丁不需要 macOS。
 - Android 签名 APK 需要 Java 17、Android SDK 35 与 Gradle（通常只在 CI 构建）。
 
@@ -446,6 +449,7 @@ cfdata web --addr 0.0.0.0:13335 --user admin --password 'change-me' \
 
 部署仅提供 cron 定时任务方式，不再提供常驻服务或系统服务模板，也不要求系统级
 配置目录。所有运行文件收敛在可执行文件所在目录（见 §3.1 运行基准目录）。
+Docker 镜像（默认运行 `cfdata web`，非 cron 形态）的构建、端口、卷与 GHCR 发布见 §8.1。
 
 ```bash
 sudo install -d -m 0755 /opt/cfdata
@@ -595,13 +599,18 @@ OUTPUT_DIR=/tmp/cfdata-dist ./scripts/build-release.sh --all 2.0.0
 
 GitHub Release：推送 `v*` tag 或手动触发 `Release` 工作流（输入 `version`，
 默认 `v2.0.0`；可选 `prerelease`）。发布前先过独立 `lint` job（runner 预装
-shellcheck；固定 actionlint 1.7.12 linux/amd64 二进制并校验 SHA-256）。
-`release.yml` 顶层权限只读，仅 `release` job 申请 `contents: write`；
-`android-apk` / `ios-backend` 均 `needs: lint`，`release`
-`needs: [lint, android-apk, ios-backend]`。发布时校验 `SHA256SUMS`、各
-`.sha256` 及 Android/iOS 校验和，用 `softprops/action-gh-release` 创建/更新
-Release（标题 `CFData-WEB Release <版本>`、`tag_name`=版本、
-`target_commitish=github.sha`；版本含 `-` 或勾选 prerelease 时标记预发布）。
+shellcheck 检查 `scripts/*.sh docker/*.sh`；固定 actionlint 1.7.12 linux/amd64
+二进制并校验 SHA-256）。`release.yml` 顶层权限只读，仅 `release` job 申请
+`contents: write`、仅 `docker` job 申请 `packages: write` 与 `actions: write`
+（GHA 构建缓存），其余 job 保持 `contents: read`。`android-apk` / `ios-backend`
+均 `needs: lint`，`docker` `needs: [lint, android-apk, ios-backend]`，
+`release` `needs: [lint, android-apk, ios-backend, docker]`。发布时校验
+`SHA256SUMS`、各 `.sha256` 及 Android/iOS 校验和，用 `softprops/action-gh-release`
+创建/更新 Release（标题 `CFData-WEB Release <版本>`、`tag_name`=版本、
+`target_commitish=github.sha`；版本含 `-` 或勾选 prerelease 时标记预发布），并
+同时向 GHCR 推送多架构 Docker 镜像（见 §8.1）。镜像 job 在其它构建 job 成功后、
+`release` 创建前推送：若随后 Release 步骤失败，镜像 tag 已存在（可能成为无对应
+Release 的孤儿 tag，无自动回滚）。
 
 Release 公告模板（与 v1 对齐，`generate_release_notes: false`）：
 
@@ -615,7 +624,11 @@ Release 公告模板（与 v1 对齐，`generate_release_notes: false`）：
   输出 `PREVIOUS_TAG`/`COMPARE_URL`/`COMPARE_LINK`/`CHANGELOG`（heredoc）供正文使用。
 - Release 正文为 V1 风格中文模板：版本发布说明、构建时间/构建方式（GitHub Actions）、
   上一个版本、对比变更、`### 本次变更`、自动构建说明，并声明支持
-  macOS / Windows / Linux（ARM64、AMD64）、Android（ARM64 APK）与 iOS 后端（ARM64）。
+  macOS / Windows / Linux（ARM64、AMD64）、Android（ARM64 APK）、iOS 后端（ARM64）。
+- 正文追加 `### Docker 镜像` 段：镜像地址与版本/latest 规则、`-p 13335:13335`
+  与 `-v cfdata-data:/data` 运行示例、非 root 默认命令、端口 `/data` 卷与
+  `linux/amd64` + `linux/arm64` 说明、认证覆盖示例，以及“首次推送的 GHCR 包默认为
+  Private，需设为 Public 或 `docker login ghcr.io` 认证拉取”的提示。
 - 既有资产与校验逻辑不变：桌面 6 目标、`cfdata-android-arm64.apk`、
   `cfdata-ios-arm64` 及各自 `.sha256`/`SHA256SUMS` 仍按原路径校验并上传。
 - ci-test 仓库的 `v0.0.4-ci-test` 已按模板回填正文：上一个版本
@@ -623,7 +636,106 @@ Release 公告模板（与 v1 对齐，`generate_release_notes: false`）：
 
 一次 Release 包含：桌面 6 目标（`cfdata-{linux,darwin,windows}-{amd64,arm64}[.exe]`）、
 `cfdata-android-arm64.apk`、`cfdata-ios-arm64`，以及每个文件的 `.sha256` 和
-桌面整体 `SHA256SUMS`。
+桌面整体 `SHA256SUMS`；同时在 GHCR 推送 `ghcr.io/poemmisty/cfdata-web:<version>`
+（非预发布追加 `latest`，支持 `linux/amd64` 与 `linux/arm64`）。
+
+### 8.1 Docker 镜像与 GHCR 发布
+
+- **基础镜像与可复现性边界**：`Dockerfile` 以 multi-arch manifest list digest
+  固定三类基础镜像（`node:24-alpine` 当前受支持 LTS、`golang:1.27.4-alpine` 与
+  `alpine:3.25` 最小运行阶段，均为受支持版本，避免 EOL 的 Alpine 3.20 / Node 20
+  与依赖 engines 的 `EBADENGINE` 警告）：
+  - `node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f`
+  - `golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280`
+  - `alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e`
+  更新基础镜像时执行 `docker buildx imagetools inspect <image:tag>`，取输出顶层
+  `Digest`（manifest list digest）替换 `Dockerfile` 顶部 `ARG *_IMAGE` 中的
+  `sha256`，再验证 amd64 与 arm64 构建。可复现性边界：digest 固定保证基础镜像层
+  可复现、`web/package-lock.json` 与 `go.sum` 锁定依赖版本，但构建期
+  `./scripts/fetch-ca.sh --force` 仍会从 `https://curl.se/ca/cacert.pem` 获取上游
+  最新 CA（不固定校验和），`npm ci`/`go mod download` 也依赖对应仓库可用性；因此
+  相同提交在不同时间构建可能因上游 CA 更新而产生不同二进制。
+- **多阶段构建**：`frontend`（`node:24-alpine`）执行 `npm ci && npm run build`
+  生成 `internal/webui/dist`；`backend`（`golang:1.27.4-alpine`）在构建平台原生
+  运行，**仅声明无默认值的 `ARG TARGETOS`/`ARG TARGETARCH`**（由 BuildKit/buildx
+  按目标平台自动注入，禁止写 `=linux`/`=amd64` 默认值，否则
+  `--platform linux/arm64` 会误编为 amd64），以 `CGO_ENABLED=0
+  GOOS=$TARGETOS GOARCH=$TARGETARCH` 交叉编译 `./cmd/cfdata`，构建前执行
+  `./scripts/fetch-ca.sh --force` 获取内嵌 CA，并用
+  `-trimpath -buildvcs=false -ldflags "-s -w -X main.version=<版本>"` 注入版本；
+  运行阶段为最小 Alpine 3.25 镜像，仅含 `/opt/cfdata/cfdata`、入口脚本与入库种子
+  `assets/locations.json`/`assets/ip.csv`，固定非 root 用户 `cfdata`
+  （uid/gid 10001），OCI `org.opencontainers.image.*` 标签由 build-args 注入。
+- **运行基准目录与 `/data` 卷**：`internal/runtimepath` 在非 Android 平台以可执行
+  文件所在目录为运行基准目录，容器入口脚本（`docker/entrypoint.sh`）启动时把
+  `/opt/cfdata/cfdata` 原子同步为 `/data/cfdata` 后 `exec /data/cfdata "$@"`，因此
+  `cfdata-config.json`、`ips-v4.txt`/`ips-v6.txt`、`locations.json`、
+  `GeoLite2-ASN.mmdb`、`assets/`、`cfdata-debug.log` 与导出结果全部落在 `/data`，
+  可经 `-v cfdata-data:/data` 持久化；卷不会覆盖镜像内二进制，镜像升级时自动刷新
+  `/data/cfdata`，且仅当种子文件缺失时才播种 `assets/locations.json` 与
+  `assets/ip.csv`，不覆盖用户已有文件。入口脚本在 `/data` 与 `/data/assets`
+  各执行真实写探针（创建并删除临时文件，因 per-mount read-only 下对已存在目录的
+  `test -w`/`mkdir -p` 仍可能成功），写失败（只读挂载或宿主机目录属主非 10001）
+  时输出明确中文错误并以非零码退出，提示 `chown -R 10001:10001 <宿主机目录>` 与
+  `-v <宿主机目录>:/data:rw`；绑定挂载宿主机目录时需保证该目录对 uid/gid 10001
+  可写。`assets/GeoLite2-ASN.mmdb` 默认不入镜像，
+  可手动放入 `/data/assets/` 或由非标扫描自动下载。
+- **端口、默认命令与健康检查**：`CMD ["web", "--addr", "0.0.0.0:13335"]`，容器内
+  监听 `0.0.0.0:13335`，`EXPOSE 13335`；宿主机 `-p 13335:13335` 即可从外部访问。
+  容器默认未启用登录认证，公网部署应覆盖命令追加 `--user`/`--password`（如
+  `docker run ... ghcr.io/poemmisty/cfdata-web:<tag> web --addr 0.0.0.0:13335 --user admin --password 'change-me'`），
+  或仅绑定回环端口并由反向代理终止 TLS。镜像内置
+  `HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 CMD wget -q -O /dev/null http://127.0.0.1:13335/ || exit 1`
+  （Alpine busybox wget；启用认证时根路径 302 会跟随重定向到登录页 200，仍判健康）。
+- **`.dockerignore`**：排除 `.git`、`node_modules`、`web/node_modules`、`worker.js`、
+  `.wrangler`、`.opencode`、`AGENTS.md`、`web/README.md`、`web/e2e`、本地忽略 docs
+  及子目录 README、`internal/webui/dist`（镜像内重建）、`assets/GeoLite2-ASN.mmdb`、
+  本地 CA 证书、`ip.txt`、`cfdata-results*`、`*_failures.csv`、
+  `*-scan.csv`/`*-test.csv`/`*-official.csv`/`*-nsb.csv` 等运行期产物，保留
+  `scripts/fetch-ca.sh`、`assets/locations.json`、`assets/ip.csv`、`web` 构建源文件
+  与 `go.mod`/`go.sum`。
+- **多架构与 arm64 验证**：本地 `docker build -t cfdata-web:test .` 构建当前架构；
+  验证交叉编译后端可执行 `docker buildx build --platform linux/arm64 --target backend
+  -o type=local,dest=/tmp/cfdata-arm64 .` 后对产物执行 `file`，应显示
+  `ELF 64-bit LSB executable, ARM aarch64`（无需 QEMU 实跑）。release 工作流通过
+  `docker/setup-qemu-action` + `docker/setup-buildx-action` +
+  `docker/build-push-action` 同时构建并推送 `linux/amd64` 与 `linux/arm64`。
+- **GHCR 发布**：`.github/workflows/release.yml` 的独立 `docker` job
+  `needs: [lint, android-apk, ios-backend]`（前置构建全部成功后才推送），仅该 job
+  申请 `packages: write`、`actions: write`（GHA 缓存）并保留 `contents: read`
+  供 checkout，其余 job 与顶层仍为只读；使用 `docker/login-action` 以
+  `${{ github.actor }}` + `${{ secrets.GITHUB_TOKEN }}` 登录 `ghcr.io`，镜像名
+  `ghcr.io/poemmisty/cfdata-web`。tag 规则与 Release 版本逻辑一致：tag push 使用
+  `${{ github.ref_name }}`，`workflow_dispatch` 使用 `${{ inputs.version }}`；
+  `Resolve image tags` 额外按 Docker tag 规范校验版本——须以 `[A-Za-z0-9_]` 开头、
+  后续仅 `[A-Za-z0-9_.-]`、长度 1-128，拒绝 `.`/`-` 开头与超长并输出明确错误
+  （不改变 Release tag 解析行为）；版本含 `-` 或 dispatch 勾选 `prerelease` 时
+  视为预发布，仅推送版本 tag，非预发布额外推送 `latest`。构建参数注入 `VERSION`、
+  `REVISION`（`github.sha`）与 `SOURCE_URL`，写入 OCI 标签；GHA 缓存使用
+  `cache-from: type=gha` 与 `cache-to: type=gha,mode=max,ignore-error=true`（缓存
+  导出失败不阻断推送）。推送后执行非致命 `Check GHCR package visibility`：GHCR v2
+  即使公开包也会先返回 401 Bearer challenge，故先请求
+  `https://ghcr.io/token?service=ghcr.io&scope=repository:poemmisty/cfdata-web:pull`
+  获取匿名 pull token，再携带 `Authorization: Bearer <token>`（不输出 token）与
+  manifest `Accept` 头请求 manifest；HTTP 200 视为匿名可拉取（Public），
+  401/403 或 token 获取/解析失败视为私有/不可匿名拉取，输出 `::warning::` 并写入
+  `GITHUB_STEP_SUMMARY` 指引，不阻断 Release。**首次推送的 GHCR package
+  默认为 Private**：需在 GitHub package 设置将 `ghcr.io/poemmisty/cfdata-web` 设为
+  Public，或使用 `docker login ghcr.io` 认证拉取；`release` job
+  `needs: [lint, android-apk, ios-backend, docker]`，在先推送镜像后创建 Release，
+  若 Release 步骤失败可能残留无对应 Release 的镜像 tag（无自动回滚）。
+- **CI 冒烟**：`.github/workflows/ci.yml` 新增独立 `docker-build` job（只读权限、
+  不推送）：`docker build` amd64 镜像后以 `docker run` 启动并轮询
+  `http://127.0.0.1:13335/` 冒烟，最后清理容器；`lint` job 的 shellcheck 覆盖
+  `scripts/*.sh docker/*.sh`。
+- **本地冒烟**：`docker build -t cfdata-web:test .` 后
+  `docker run --rm -d -p 13335:13335 -v cfdata-test:/data cfdata-web:test`，访问
+  `http://127.0.0.1:13335/` 应返回 200；等待健康检查变为 `healthy`
+  （`docker inspect --format '{{.State.Health.Status}}'`），确认非 root/端口/标签
+  正确，配置保存、缓存/日志/导出写入 `/data`，删除容器后同卷重启配置保留；以只读
+  绑定挂载（含已存在 `assets` 目录）启动应因真实写探针出现 `/data 不可写或为只读
+  挂载` 中文错误并非零退出；启用认证参数时 `/` 返回 302、
+  `/auth/login` 返回 200 且健康检查仍为 `healthy`。
 
 ## 9. 测试与质量门禁
 
@@ -656,12 +768,14 @@ npm run test:e2e       # Playwright：自动 build + vite preview（默认 4173�
 # 仓库卫生与工作流
 git diff --check
 actionlint         # 或固定版本 actionlint 1.7.12
-shellcheck scripts/*.sh
+shellcheck scripts/*.sh docker/*.sh
 ```
 
 CI 包含 `build-test`（Go build/vet/test、race、前端 typecheck/test/build、Android
-与 iOS 交叉编译/补丁冒烟）、独立 `e2e` 与独立 `lint`（shellcheck + actionlint）；
-`ci.yml` 顶层权限只读，并对同一 ref 的旧运行启用 `concurrency` 取消。
+与 iOS 交叉编译/补丁冒烟）、独立 `e2e`、独立 `docker-build`（amd64 `docker build`
++ 容器 HTTP 冒烟，不推送）与独立 `lint`（shellcheck `scripts/*.sh docker/*.sh`
++ actionlint）；`ci.yml` 顶层权限只读，并对同一 ref 的旧运行启用 `concurrency`
+取消。
 - 前端 `npm run typecheck` 同时执行 `vue-tsc --noEmit`（`tsconfig.json` 覆盖 `src`）与
   `tsc -p tsconfig.e2e.json --noEmit`（覆盖 `e2e/**/*.ts` 与 `playwright.config.ts`，
   引入 Playwright 类型但不纳入 `src`，避免与 vue-tsc 冲突）；CI 的 Frontend typecheck

@@ -1,12 +1,14 @@
 name: Release
 
 # 发布流水线：推送 v* tag 或手动 dispatch 触发。
-# 产物包括桌面 6 目标（linux/darwin/windows × amd64/arm64）、Android arm64 签名 APK
-# 与 iOS arm64 后端（darwin/arm64 编译后打 Mach-O 补丁并做 ad-hoc 重签；
-# 不含 ObjC 壳/IPA/分发签名）。
+# 产物包括桌面 6 目标（linux/darwin/windows × amd64/arm64）、Android arm64 签名 APK、
+# iOS arm64 后端（darwin/arm64 编译后打 Mach-O 补丁并做 ad-hoc 重签；
+# 不含 ObjC 壳/IPA/分发签名）以及多架构 Docker 镜像（GHCR，linux/amd64 + linux/arm64）。
 # 发布前应确保该提交已通过 CI（本工作流只构建/校验/发布，不重复测试）。
 # Android 签名使用 4 个 Secrets：ANDROID_KEYSTORE_BASE64、ANDROID_KEYSTORE_PASSWORD、
 # ANDROID_KEY_ALIAS、ANDROID_KEY_PASSWORD；缺失时 android-apk job 明确失败。
+# GHCR 登录仅使用自动提供的 GITHUB_TOKEN（仅 docker job 申请 packages: write
+# 与 actions: write 用于 GHA 构建缓存）。
 # 仅使用自动提供的 GITHUB_TOKEN 执行发布。
 on:
   push:
@@ -25,8 +27,9 @@ on:
         default: false
         type: boolean
 
-# 默认最小权限：仅 `release` job 需要创建/更新 Release 与上传资产的写权限，
-# 其余构建 job 一律只读仓库内容。
+# 默认最小权限：仅 `release` job 需要创建/更新 Release 与上传资产（contents: write），
+# 仅 `docker` job 需要推送 GHCR 镜像并写 GHA 缓存（packages: write、actions: write），
+# 其余 job 一律只读仓库内容。
 permissions:
   contents: read
 
@@ -50,7 +53,7 @@ jobs:
       - name: Shellcheck
         run: |
           shellcheck --version
-          shellcheck scripts/*.sh
+          shellcheck scripts/*.sh docker/*.sh
 
       # 不依赖 Go 工具链：下载固定版本 actionlint linux/amd64 二进制，
       # 校验 SHA-256 后解压到 /tmp，保证检查结果可复现。
@@ -93,7 +96,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
           cache-dependency-path: web/package-lock.json
 
@@ -225,7 +228,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
           cache-dependency-path: web/package-lock.json
 
@@ -303,10 +306,148 @@ jobs:
           name: asset-ios-arm64
           path: release_assets/*
 
+  docker:
+    # 多架构 Docker 镜像（linux/amd64 + linux/arm64），推送到 GHCR；仅本 job 申请
+    # packages: write 与 actions: write（GHA 构建缓存），contents: read 供 checkout 使用。
+    # 依赖 [lint, android-apk, ios-backend] 全部成功后才推送镜像，避免其它平台构建失败
+    # 却留下已推送的镜像 tag。
+    name: Docker image (GHCR)
+    needs: [lint, android-apk, ios-backend]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      actions: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # tag push 用 ref_name；dispatch 用输入 version（trim 后非空，不强制 v 前缀）。
+      - name: Resolve version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            raw="$INPUT_VERSION"
+          else
+            raw="$REF_NAME"
+          fi
+          # 去除首尾空白（含尾部换行）；内部 CR/LF 等非法字符由下方字符集校验拒绝，
+          # 避免多行输入注入 GITHUB_OUTPUT。校验在写 output 之前完成。
+          version=$(printf '%s' "$raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+          case "$version" in
+            ''|*[!0-9A-Za-z._-]*)
+              echo "::error::版本号非法（仅允许 0-9A-Za-z._-，可带 v 前缀）"
+              exit 1
+              ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # 镜像 tag 与 Release 预发布判定保持一致：版本含 `-` 或 dispatch 勾选
+      # prerelease 时视为预发布，不更新 latest。
+      - name: Resolve image tags
+        id: tags
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.prerelease == 'true') || contains(steps.version.outputs.version, '-') }}
+        run: |
+          image="ghcr.io/poemmisty/cfdata-web"
+          # Docker tag 规范：首字符必须为 [A-Za-z0-9_]，后续仅 [A-Za-z0-9_.-]，
+          # 总长 1-128。版本号已由 Resolve version 校验字符集，这里额外拒绝 '.'/'-'
+          # 开头与超长，避免推送到 build-push-action 阶段才报难以定位的 tag 错误。
+          case "$VERSION" in
+            ''|.*|-*|*[!0-9A-Za-z_.-]*)
+              echo "::error::Docker 镜像 tag 非法：${VERSION}（需以 0-9A-Za-z_ 开头，仅含 0-9A-Za-z_.-）"
+              exit 1
+              ;;
+          esac
+          if [ "${#VERSION}" -gt 128 ]; then
+            echo "::error::Docker 镜像 tag 非法：${VERSION}（长度不可超过 128）"
+            exit 1
+          fi
+          {
+            echo "tags<<EOF"
+            printf '%s\n' "${image}:${VERSION}"
+            if [ "$PRERELEASE" != "true" ]; then
+              printf '%s\n' "${image}:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+            REVISION=${{ github.sha }}
+            SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          # ignore-error=true：缓存导出失败不阻断镜像推送（需 job 的 actions: write 权限）。
+          cache-to: type=gha,mode=max,ignore-error=true
+
+      # 非致命可见性检查：GHCR v2 即使公开包也会先返回 401 Bearer challenge，直接匿名
+      # 请求 manifest 恒为 401 无法区分 Public/Private；因此先向 token 端点换取匿名
+      # pull token，再携带 Authorization: Bearer 请求 manifest。HTTP 200 视为可匿名拉取，
+      # 401/403 或 token 获取/解析失败视为私有/不可匿名拉取，仅输出 warning 与 step
+      # summary 指引（不回显 token），不阻断 Release。
+      - name: Check GHCR package visibility
+        continue-on-error: true
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          image="poemmisty/cfdata-web"
+          token_response=$(curl -sS --connect-timeout 10 --max-time 20 \
+            "https://ghcr.io/token?service=ghcr.io&scope=repository:${image}:pull" || true)
+          token=$(printf '%s' "$token_response" | jq -r '.token // empty' 2>/dev/null || true)
+          code="000"
+          if [ -n "$token" ]; then
+            code=$(curl -sS --connect-timeout 10 --max-time 20 \
+              -o /dev/null -w '%{http_code}' \
+              -H "Authorization: Bearer ${token}" \
+              -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+              "https://ghcr.io/v2/${image}/manifests/${VERSION}" || true)
+          fi
+          if [ -n "$token" ] && [ "$code" = "200" ]; then
+            echo "GHCR 匿名 token 后 manifest 拉取检查通过（HTTP 200）"
+          else
+            reason="manifest HTTP ${code}"
+            if [ -z "$token" ]; then
+              reason="匿名 token 获取/解析失败"
+            fi
+            echo "::warning::GHCR 匿名拉取检查失败（${reason}）；首次推送的 package 默认可能为 Private，请在 GitHub package 设置将 ghcr.io/poemmisty/cfdata-web 设为 Public（或使用 docker login ghcr.io 认证拉取）。"
+            {
+              echo "### GHCR 包可见性提示"
+              echo ""
+              echo "匿名 token 后请求 \`ghcr.io/poemmisty/cfdata-web:${VERSION}\` 的 manifest 结果：${reason}（公开包为 HTTP 200，私有/不可匿名拉取通常为 HTTP 401/403）。"
+              echo "首次推送的 GHCR package 默认为 Private。请在 GitHub 仓库或 package 设置中将 \`cfdata-web\` 设为 Public，或改用 \`docker login ghcr.io\` 认证后拉取。"
+            } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
+
   release:
     name: Release
-    # 等待静态检查、Android APK 与 iOS 后端完成，再与桌面产物一起发布。
-    needs: [lint, android-apk, ios-backend]
+    # 等待静态检查、Android APK、iOS 后端与 Docker 镜像完成，再与桌面产物一起发布。
+    needs: [lint, android-apk, ios-backend, docker]
     runs-on: ubuntu-latest
     # 仅本 job 需要写权限：创建/更新 Release、上传资产。同 run 内
     # download-artifact 使用 runner 运行时令牌，无需额外 actions scope。
@@ -327,7 +468,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
           cache-dependency-path: web/package-lock.json
 
@@ -503,6 +644,20 @@ jobs:
             支持 Android（ARM64 APK）。
 
             支持 iOS 后端（ARM64）。
+
+            ### Docker 镜像
+
+            镜像地址：`ghcr.io/poemmisty/cfdata-web:${{ steps.version.outputs.version }}`（非预发布版本同时更新 `latest`；支持 `linux/amd64` 与 `linux/arm64`）。
+
+            ```bash
+            docker run -d --name cfdata-web -p 13335:13335 \
+              -v cfdata-data:/data \
+              ghcr.io/poemmisty/cfdata-web:${{ steps.version.outputs.version }}
+            ```
+
+            容器默认以非 root 用户运行 `cfdata web --addr 0.0.0.0:13335`，配置、缓存、资产、日志与导出均持久化在 `/data` 卷；启用登录认证可追加 `web --addr 0.0.0.0:13335 --user admin --password 'change-me'`。
+
+            > 首次推送的 GHCR 包默认为 Private：匿名拉取前请在 GitHub package 设置将 `ghcr.io/poemmisty/cfdata-web` 设为 Public，或先执行 `docker login ghcr.io` 认证拉取。
           files: dist/*
           fail_on_unmatched_files: true
           generate_release_notes: false

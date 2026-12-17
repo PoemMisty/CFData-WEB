@@ -40,7 +40,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: web/package-lock.json
 
@@ -119,7 +119,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: web/package-lock.json
 
@@ -137,8 +137,45 @@ jobs:
         working-directory: web
         run: npm run test:e2e
 
+  docker-build:
+    # Docker 镜像构建与运行冒烟（amd64、不推送）：验证 Dockerfile 前端构建、Go 交叉编译
+    # 与最小运行阶段可用；多架构推送由 release.yml 的 docker job 负责。
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build amd64 image
+        run: |
+          docker build --progress=plain \
+            --build-arg VERSION="ci-${GITHUB_SHA::7}" \
+            --build-arg REVISION="${GITHUB_SHA}" \
+            -t cfdata-web:ci .
+
+      - name: Smoke test image
+        run: |
+          docker run -d --name cfdata-web-ci -p 13335:13335 cfdata-web:ci
+          ok=0
+          for _ in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://127.0.0.1:13335/; then
+              ok=1
+              break
+            fi
+            sleep 1
+          done
+          docker logs cfdata-web-ci || true
+          docker rm -f cfdata-web-ci || true
+          if [ "$ok" -ne 1 ]; then
+            echo "::error::Docker 镜像冒烟失败：Web 服务未在 30 秒内就绪"
+            exit 1
+          fi
+
   lint:
     # 脚本与工作流静态检查独立成 job：不编译 Go、不跑前端，快速失败。
+    # shellcheck 覆盖 scripts/*.sh 与容器入口 docker/*.sh。
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -151,7 +188,7 @@ jobs:
       - name: Shellcheck
         run: |
           shellcheck --version
-          shellcheck scripts/*.sh
+          shellcheck scripts/*.sh docker/*.sh
 
       # 不依赖 Go 工具链：下载固定版本 actionlint linux/amd64 二进制，
       # 校验 SHA-256 后解压到 /tmp，保证不同时间/环境下的检查结果可复现。

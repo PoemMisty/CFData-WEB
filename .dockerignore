@@ -1,0 +1,64 @@
+# 版本库与本地工具状态
+.git
+.gitignore
+.opencode
+.vscode
+.idea
+.wrangler
+worker.js
+AGENTS.md
+
+# 前端依赖、测试产物与构建输出（dist 在镜像内由 frontend 阶段重建）
+node_modules
+web/node_modules
+web/e2e
+web/README.md
+web/test-results
+web/playwright-report
+internal/webui/dist
+
+# 本地构建产物与大文件
+dist
+release_assets
+build
+.gradle
+app
+coverage.out
+*.coverprofile
+*.log
+*.out
+*.exe
+*.so
+*.apk
+*.aab
+*.keystore
+*.jks
+cfdata
+cfdata-*
+
+# 运行期数据与敏感配置（由 /data 卷或容器首次运行生成）
+.env
+.env.*
+cfdata-config.json
+ip.txt
+ips-v4.txt
+ips-v6.txt
+cfdata-results*
+*_failures.csv
+/*-scan.csv
+/*-test.csv
+/*-official.csv
+/*-nsb.csv
+assets/GeoLite2-ASN.mmdb
+
+# 内嵌根证书包不入库，构建时由 scripts/fetch-ca.sh 重新获取
+internal/netx/ca-certificates.crt
+internal/netx/ca-certificates.crt.tmp.*
+
+# 本地维护、不入库文档及与镜像构建无关的目录
+docs
+platform
+deploy
+.github
+scripts/README.md
+assets/README.md

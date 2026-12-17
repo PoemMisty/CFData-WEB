@@ -27,12 +27,12 @@
 - **Android / iOS**：Android WebView 壳跟随应用主题；内置 Go 实现的 iOS 后端 Mach-O 补丁/校验工具。
 - **CLI**：提供交互菜单及 `official` / `nsb` / `compact` / `remote` / `cache` / `cli run` 子命令。
 - **运行文件收敛**：配置、缓存、资产、日志与导出均位于运行基准目录。
-- **发布流水线**：GitHub Actions 构建桌面 6 目标、Android APK 与 iOS 后端，生成校验和与发布公告。
+- **发布流水线**：GitHub Actions 构建桌面 6 目标、Android APK、iOS 后端与多架构 Docker 镜像（GHCR），生成校验和与发布公告。
 
 ## 环境要求
 
 - Go **1.27.4**（常见路径 `/usr/local/go/bin/go`）。
-- 前端构建需要 Node.js **20+**。
+- 前端构建需要 Node.js **22.22+ 或 24.15+**（推荐 24 LTS）。
 - 交叉编译桌面与移动端后端不依赖 macOS；Android 签名 APK 需要 Java 17、Android SDK 35 与 Gradle（通常仅在 CI 构建）。
 
 ## 快速开始
@@ -55,6 +55,16 @@ CGO_ENABLED=0 /usr/local/go/bin/go build -trimpath -ldflags="-s -w" -o cfdata ./
 ```
 
 默认配置文件为可执行文件同目录的 `cfdata-config.json`；定时任务部署仅提供 cron 方式。
+
+### Docker
+
+```bash
+docker run -d --name cfdata-web -p 13335:13335 \
+  -v cfdata-data:/data \
+  ghcr.io/poemmisty/cfdata-web:latest
+```
+
+镜像支持 `linux/amd64` 与 `linux/arm64`，默认以非 root 用户在容器内监听 `0.0.0.0:13335`；配置、缓存、资产、日志与导出均持久化在 `/data` 卷。默认未启用认证，公网部署请追加 `web --addr 0.0.0.0:13335 --user admin --password 'change-me'`。首次推送的 GHCR 包默认为 Private：匿名拉取前请在 GitHub package 设置将 `ghcr.io/poemmisty/cfdata-web` 设为 Public，或先执行 `docker login ghcr.io` 认证拉取。详见 [docs/TECHNICAL.md](docs/TECHNICAL.md)。
 
 ## 更多文档
 
