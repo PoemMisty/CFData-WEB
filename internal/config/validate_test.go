@@ -31,6 +31,7 @@ func validateCasesPart1() []validateCase {
 		{name: "official.threads 非正", mutate: func(f *File) { f.Official.Threads = 0 }, wantErr: "official.threads"},
 		{name: "official.port 过小", mutate: func(f *File) { f.Official.Port = 0 }, wantErr: "official.port"},
 		{name: "official.port 过大", mutate: func(f *File) { f.Official.Port = 70000 }, wantErr: "official.port"},
+		{name: "official.port 非官方端口", mutate: func(f *File) { f.Official.Port = 8444 }, wantErr: "official.port 仅支持 " + OfficialPortsText()},
 		{name: "official.delay 负数", mutate: func(f *File) { f.Official.Delay = -1 }, wantErr: "official.delay"},
 		{name: "official.speed.threads 负数", mutate: func(f *File) { f.Official.Speed.Threads = -1 }, wantErr: "official.speed.threads"},
 		{name: "official.speed.minMB 负数", mutate: func(f *File) { f.Official.Speed.MinMB = -0.1 }, wantErr: "official.speed.minMB"},

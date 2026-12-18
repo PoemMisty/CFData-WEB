@@ -32,16 +32,20 @@ type Item struct {
 	IP string
 	// Port 是目标端口。
 	Port int
+	// TLS 是可选的逐目标 TLS 覆盖；非 nil 时优先于 BatchOptions.EnableTLS，
+	// 用于官方批量按每个目标自身端口判定 fallback scheme。nil 表示沿用批量开关。
+	TLS *bool
 }
 
 // BatchOptions 是批量测速参数。
 type BatchOptions struct {
 	// Items 是待测目标列表。
 	Items []Item
-	// URL 是测速地址；可传 auto/空（入口会经 ResolveURL 回退到 DefaultURL），其余
-	// 原样解析后传给单点测速。
+	// URL 是测速地址；可传 auto/空（入口会经 Selector 或 ResolveURL 回退到内置源
+	// OKLURL），其余原样解析后传给单点测速。
 	URL string
-	// EnableTLS 是 URL 无 scheme 时的 fallback scheme（true=https）。
+	// EnableTLS 是 URL 无 scheme 时的 fallback scheme（true=https）；单个 Item 的
+	// TLS 非 nil 时以 Item.TLS 为准。
 	EnableTLS bool
 	// Threads 是并发数；<=0 视为 1。
 	Threads int
@@ -96,7 +100,7 @@ type BatchResult struct {
 //   - 连续限速触发内部停止：返回 nil error、RateLimited=true（父 ctx 未取消时）；
 //   - 其余情况（含 pool 捕获的任务 panic）：返回 runErr，不吞错。
 //
-// URL 入口先经 ResolveURL（空/auto/自动选择→DefaultURL）再传给单点测速。测量结果
+// URL 入口先经 ResolveURL（空/auto/自动选择→OKLURL）再传给单点测速。测量结果
 // 长度恒等于 len(Items)，未测速项 Tested=false。所有 worker 由 pool 管理并 recover
 // panic，本函数不另建 worker、无全局状态。
 func RunBatch(ctx context.Context, opts BatchOptions) (BatchResult, error) {
@@ -198,12 +202,19 @@ func presetMeasurements(items []Item) []Measurement {
 }
 
 // measureOptions 把批量参数转换为单次测速参数。
+//
+// fallback scheme 优先取 item.TLS（非 nil），否则沿用 opts.EnableTLS，使官方批量
+// 能按各目标端口逐项决定 TLS。
 func measureOptions(opts BatchOptions, item Item, resolvedURL string) Options {
+	enableTLS := opts.EnableTLS
+	if item.TLS != nil {
+		enableTLS = *item.TLS
+	}
 	return Options{
 		IP:        item.IP,
 		Port:      item.Port,
 		URL:       resolvedURL,
-		EnableTLS: opts.EnableTLS,
+		EnableTLS: enableTLS,
 		Dialer:    opts.Dialer,
 		TLSConfig: opts.TLSConfig,
 		Window:    opts.Window,

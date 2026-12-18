@@ -109,7 +109,7 @@ function dispatchOfficialTest(
   results.clear('officialTest')
   results.clearSpeed('official')
   results.setOfficialTestMode(value.scanMode)
-  // 新测试任务开始后清除此前测速失败提示（保留扫描基准）。
+  // 新测试任务开始后清除此前测速结束清空提示（保留扫描基准）。
   progress.clearSpeedFailure('official')
   toast.success(successMessage)
 }

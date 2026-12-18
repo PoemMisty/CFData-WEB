@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { OfficialFieldPath, OfficialForm, OfficialFormErrors } from '../../lib/official'
+import { officialPortFallbackLabel, officialPortOptions } from '../../lib/official'
 import UiButton from '../ui/UiButton.vue'
 import UiSelect from '../ui/UiSelect.vue'
 import NumberField from '../settings/NumberField.vue'
@@ -38,6 +39,9 @@ const ipTypeOptions = [
   { label: 'IPv4', value: '4' },
   { label: 'IPv6', value: '6' },
 ]
+
+/** 测试端口下拉选项（官方 13 端口，含 HTTPS/HTTP 与默认标注）。 */
+const portOptions = officialPortOptions()
 
 /** 扫描方式选项；与 config.scan.mode 一致。 */
 const scanModeOptions = [
@@ -116,17 +120,17 @@ function setNumber(key: keyof OfficialForm, value: number | null): void {
             @update:model-value="patch({ ipType: Number($event) })"
           />
         </div>
-        <NumberField
-          :model-value="modelValue.port"
-          label="测试端口"
-          hint="TCPing/HTTPing 使用的目标端口（1–65535）。"
-          :min="1"
-          :max="65535"
-          :step="1"
-          path="official.port"
-          :error="errors['official.port']"
-          @update:model-value="setNumber('port', $event)"
-        />
+        <div data-path="official.port">
+          <UiSelect
+            :model-value="modelValue.port === null ? '' : String(modelValue.port)"
+            :options="portOptions"
+            :fallback-label="officialPortFallbackLabel"
+            label="测试端口"
+            hint="仅支持官方 13 个测试端口（443/2053/2083/2087/2096/8443 为 HTTPS，其余为 HTTP）。"
+            :error="errors['official.port']"
+            @update:model-value="patch({ port: $event === '' ? null : Number($event) })"
+          />
+        </div>
       </div>
 
       <details

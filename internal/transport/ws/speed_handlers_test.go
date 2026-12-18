@@ -193,8 +193,8 @@ func TestSpeedStartWSFlow(t *testing.T) {
 		wantURL       string
 		wantSection   string
 	}{
-		{name: "official-tls", payload: `{"ip":"1.1.1.1","port":8443,"mode":"official"}`, wantEnableTLS: true, wantURL: speed.DefaultURL, wantSection: "official"},
-		{name: "official-http", payload: `{"ip":"1.1.1.1","port":80}`, wantEnableTLS: false, wantURL: speed.DefaultURL, wantSection: "official"},
+		{name: "official-tls", payload: `{"ip":"1.1.1.1","port":8443,"mode":"official","tls":false}`, wantEnableTLS: true, wantURL: speed.OKLURL, wantSection: "official"},
+		{name: "official-http", payload: `{"ip":"1.1.1.1","port":80,"tls":true}`, wantEnableTLS: false, wantURL: speed.OKLURL, wantSection: "official"},
 		{name: "nsb", payload: `{"ip":"2.2.2.2","port":80,"mode":"nsb","url":"http://example.test/x"}`, wantEnableTLS: config.Default().NSB.TLS, wantURL: "http://example.test/x", wantSection: "nsb"},
 	}
 	for _, tc := range cases {
@@ -249,6 +249,9 @@ func TestSpeedStartWSFlow(t *testing.T) {
 			}
 			if got := snapshot.Params["section"]; got != tc.wantSection {
 				t.Fatalf("params.section = %v，期望 %q", got, tc.wantSection)
+			}
+			if got := snapshot.Params["kind"]; got != "single" {
+				t.Fatalf("params.kind = %v，期望 single", got)
 			}
 			if _, ok := snapshot.Params["mode"]; ok {
 				t.Fatal("params 不应使用与 snapshot.mode 同名的 mode 键")
@@ -502,7 +505,7 @@ func TestSpeedBatchFlow(t *testing.T) {
 	if snapshot := decodeEndedSnapshot(t, envs[TypeSpeedComplete]); snapshot.SpeedTotal != 3 ||
 		snapshot.SpeedCount != 3 || snapshot.SpeedSuccess != 2 || snapshot.SpeedFailed != 0 || snapshot.SpeedQualified != 1 {
 		t.Fatalf("批量完成快照异常: %+v", snapshot)
-	} else if snapshot.Mode != "speed" || snapshot.Params["section"] != "official" {
+	} else if snapshot.Mode != "speed" || snapshot.Params["section"] != "official" || snapshot.Params["kind"] != "all" {
 		t.Fatalf("批量快照 mode/params 异常: mode=%q params=%v", snapshot.Mode, snapshot.Params)
 	}
 
@@ -749,8 +752,11 @@ func TestSpeedBatchSectionAndFailure(t *testing.T) {
 		case <-time.After(testWaitTimeout):
 			t.Fatal("未调用 runBatch")
 		}
-		if opts.URL != speed.DefaultURL || opts.EnableTLS != config.Default().NSB.TLS {
+		if opts.URL != speed.OKLURL || opts.EnableTLS != config.Default().NSB.TLS {
 			t.Fatalf("nsb 分节参数异常: url=%q tls=%t", opts.URL, opts.EnableTLS)
+		}
+		if len(opts.Items) != 1 || opts.Items[0].TLS == nil || *opts.Items[0].TLS != config.Default().NSB.TLS {
+			t.Fatalf("nsb 批量目标应写入请求/配置回退 TLS 覆盖: %+v", opts.Items)
 		}
 		if opts.Threads != config.Default().NSB.Speed.Threads || opts.MinMB != config.Default().NSB.Speed.MinMB ||
 			opts.Limit != config.Default().NSB.Speed.Limit {
@@ -800,30 +806,44 @@ func TestSpeedBatchSectionAndFailure(t *testing.T) {
 	})
 }
 
-// TestSpeedBatchOfficialTLS 验证 official 批量 TLS 按 official.port（而非目标端口）选择。
+// TestSpeedBatchOfficialTLS 验证 official 批量按每个目标自身端口逐项判定 TLS，
+// 同一批次混合 HTTPS/HTTP 端口时互不影响（不再看 official.port）。
 func TestSpeedBatchOfficialTLS(t *testing.T) {
 	cases := []struct {
 		name string
-		// port 是配置的 official.port。
-		port int
-		// want 是期望的 EnableTLS。
-		want bool
+		// cfgPort 是配置的 official.port。
+		cfgPort int
+		// targets 是请求目标（IP 与端口）。
+		targets []speedTarget
+		// want 与 targets 对齐的期望 TLS 值。
+		want []bool
 	}{
-		{name: "non-tls-config-port", port: 80, want: false},
-		{name: "tls-config-port", port: 443, want: true},
+		{
+			name: "混合端口-配置为80", cfgPort: 80,
+			targets: []speedTarget{{IP: "1.1.1.1", Port: 443}, {IP: "2.2.2.2", Port: 80}, {IP: "3.3.3.3", Port: 2053}},
+			want:    []bool{true, false, true},
+		},
+		{
+			name: "混合端口-配置为443", cfgPort: 443,
+			targets: []speedTarget{{IP: "1.1.1.1", Port: 80}, {IP: "2.2.2.2", Port: 8443}, {IP: "3.3.3.3", Port: 2096}},
+			want:    []bool{false, true, true},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.Default()
-			cfg.Official.Port = tc.port
+			cfg.Official.Port = tc.cfgPort
 			env := newSpeedTestEnvWithConfig(t, cfg)
 			optsCh := make(chan speed.BatchOptions, 1)
 			env.handlers.runBatch = func(_ context.Context, opts speed.BatchOptions) (speed.BatchResult, error) {
 				optsCh <- opts
 				return speed.BatchResult{}, nil
 			}
-			// 目标端口 443 属于 TLS 端口，但 official 批量只看配置端口。
-			if err := env.handlers.handleBatch(Envelope{Data: json.RawMessage(`{"targets":[{"ip":"1.1.1.1","port":443}]}`)}); err != nil {
+			data, err := json.Marshal(speedBatchRequest{Targets: tc.targets})
+			if err != nil {
+				t.Fatalf("构造负载失败: %v", err)
+			}
+			if err := env.handlers.handleBatch(Envelope{Data: data}); err != nil {
 				t.Fatalf("handleBatch 不应返回错误: %v", err)
 			}
 			var opts speed.BatchOptions
@@ -832,8 +852,161 @@ func TestSpeedBatchOfficialTLS(t *testing.T) {
 			case <-time.After(testWaitTimeout):
 				t.Fatal("未调用 runBatch")
 			}
-			if opts.EnableTLS != tc.want {
-				t.Fatalf("EnableTLS = %t，期望 %t（official.port=%d）", opts.EnableTLS, tc.want, tc.port)
+			if len(opts.Items) != len(tc.want) {
+				t.Fatalf("目标数 = %d，期望 %d", len(opts.Items), len(tc.want))
+			}
+			for i, item := range opts.Items {
+				if item.TLS == nil {
+					t.Fatalf("目标 %d 缺少逐项 TLS 覆盖", i)
+				}
+				if *item.TLS != tc.want[i] {
+					t.Fatalf("目标 %d（port=%d）TLS = %t，期望 %t", i, item.Port, *item.TLS, tc.want[i])
+				}
+			}
+			waitManagerIdle(t, env.handlers.ctrl.manager)
+		})
+	}
+}
+
+// TestSpeedStartNSBTLSOverride 验证单点 nsb 的请求 tls 覆盖与配置回退。
+func TestSpeedStartNSBTLSOverride(t *testing.T) {
+	trueVal, falseVal := true, false
+	cases := []struct {
+		name    string
+		cfgTLS  bool
+		reqTLS  *bool
+		wantTLS bool
+	}{
+		{name: "cfg-false-req-true", cfgTLS: false, reqTLS: &trueVal, wantTLS: true},
+		{name: "cfg-true-req-false", cfgTLS: true, reqTLS: &falseVal, wantTLS: false},
+		{name: "cfg-true-no-req", cfgTLS: true, reqTLS: nil, wantTLS: true},
+		{name: "cfg-false-no-req", cfgTLS: false, reqTLS: nil, wantTLS: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.NSB.TLS = tc.cfgTLS
+			env := newSpeedTestEnvWithConfig(t, cfg)
+			optsCh := make(chan speed.Options, 1)
+			env.handlers.measure = func(_ context.Context, opts speed.Options) (speed.Measurement, error) {
+				optsCh <- opts
+				return speed.Measurement{IP: opts.IP, Port: opts.Port, Tested: true, Text: "5.00MB/s"}, nil
+			}
+			req := speedStartRequest{IP: "2.2.2.2", Port: 80, Mode: "nsb", TLS: tc.reqTLS}
+			data, err := json.Marshal(req)
+			if err != nil {
+				t.Fatalf("构造负载失败: %v", err)
+			}
+			if err := env.handlers.handleStart(Envelope{Data: data}); err != nil {
+				t.Fatalf("handleStart 不应返回错误: %v", err)
+			}
+			select {
+			case opts := <-optsCh:
+				if opts.EnableTLS != tc.wantTLS {
+					t.Fatalf("EnableTLS = %t，期望 %t", opts.EnableTLS, tc.wantTLS)
+				}
+			case <-time.After(testWaitTimeout):
+				t.Fatal("未调用 measure")
+			}
+			waitManagerIdle(t, env.handlers.ctrl.manager)
+		})
+	}
+}
+
+// TestSpeedBatchNSBTLSOverride 验证批量 nsb 的请求 tls 覆盖到每个目标并与配置回退。
+func TestSpeedBatchNSBTLSOverride(t *testing.T) {
+	trueVal, falseVal := true, false
+	cases := []struct {
+		name    string
+		cfgTLS  bool
+		reqTLS  *bool
+		wantTLS bool
+	}{
+		{name: "cfg-false-req-true", cfgTLS: false, reqTLS: &trueVal, wantTLS: true},
+		{name: "cfg-true-req-false", cfgTLS: true, reqTLS: &falseVal, wantTLS: false},
+		{name: "cfg-true-no-req", cfgTLS: true, reqTLS: nil, wantTLS: true},
+		{name: "cfg-false-no-req", cfgTLS: false, reqTLS: nil, wantTLS: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.NSB.TLS = tc.cfgTLS
+			env := newSpeedTestEnvWithConfig(t, cfg)
+			optsCh := make(chan speed.BatchOptions, 1)
+			env.handlers.runBatch = func(_ context.Context, opts speed.BatchOptions) (speed.BatchResult, error) {
+				optsCh <- opts
+				return speed.BatchResult{}, nil
+			}
+			data, err := json.Marshal(speedBatchRequest{
+				Mode:    "nsb",
+				TLS:     tc.reqTLS,
+				Targets: []speedTarget{{IP: "1.1.1.1", Port: 80}, {IP: "2.2.2.2", Port: 8443}},
+			})
+			if err != nil {
+				t.Fatalf("构造负载失败: %v", err)
+			}
+			if err := env.handlers.handleBatch(Envelope{Data: data}); err != nil {
+				t.Fatalf("handleBatch 不应返回错误: %v", err)
+			}
+			select {
+			case opts := <-optsCh:
+				for i, item := range opts.Items {
+					if item.TLS == nil || *item.TLS != tc.wantTLS {
+						t.Fatalf("目标 %d TLS = %v，期望 %t", i, item.TLS, tc.wantTLS)
+					}
+				}
+			case <-time.After(testWaitTimeout):
+				t.Fatal("未调用 runBatch")
+			}
+			waitManagerIdle(t, env.handlers.ctrl.manager)
+		})
+	}
+}
+
+// TestSpeedBatchKind 验证非法 kind 只写固定 warn 日志且不启动任务，合法 kind 写入快照参数。
+func TestSpeedBatchKind(t *testing.T) {
+	t.Run("invalid", func(t *testing.T) {
+		env := newSpeedTestEnv(t)
+		payload := `{"kind":"bogus","targets":[{"ip":"1.1.1.1","port":443}]}`
+		if err := env.handlers.handleBatch(Envelope{Data: json.RawMessage(payload)}); err != nil {
+			t.Fatalf("handleBatch 不应返回错误: %v", err)
+		}
+		entry := decodeLogEnvelope(t, env.broadcaster.waitType(t, TypeSystemLog))
+		if entry.Level != LogLevelWarn || entry.Scope != "speed" || entry.Message != speedKindMessage {
+			t.Fatalf("非法 kind 日志异常: %+v", entry)
+		}
+		if env.handlers.ctrl.AnyRunning() {
+			t.Fatal("非法 kind 不应启动任务")
+		}
+	})
+	for _, tc := range []struct {
+		req  string
+		want string
+	}{
+		{req: "", want: "all"},
+		{req: "all", want: "all"},
+		{req: "continue", want: "continue"},
+		{req: "dc", want: "dc"},
+	} {
+		t.Run("valid-"+tc.want+"-"+tc.req, func(t *testing.T) {
+			env := newSpeedTestEnv(t)
+			env.handlers.runBatch = func(context.Context, speed.BatchOptions) (speed.BatchResult, error) {
+				return speed.BatchResult{}, nil
+			}
+			data, err := json.Marshal(speedBatchRequest{
+				Kind:    tc.req,
+				Targets: []speedTarget{{IP: "1.1.1.1", Port: 443}},
+			})
+			if err != nil {
+				t.Fatalf("构造负载失败: %v", err)
+			}
+			if err := env.handlers.handleBatch(Envelope{Data: data}); err != nil {
+				t.Fatalf("handleBatch 不应返回错误: %v", err)
+			}
+			ended := env.broadcaster.waitType(t, TypeTaskEnded)
+			snapshot := decodeEndedSnapshot(t, ended)
+			if got := snapshot.Params["kind"]; got != tc.want {
+				t.Fatalf("params.kind = %v，期望 %q", got, tc.want)
 			}
 			waitManagerIdle(t, env.handlers.ctrl.manager)
 		})

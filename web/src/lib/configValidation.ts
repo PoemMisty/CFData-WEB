@@ -8,6 +8,7 @@
 
 import type { ConfigFile } from './ws/protocol'
 import { NSB_UPLOAD_MAX_BYTES } from './nsbFile'
+import { isOfficialPort, officialPortError } from './official'
 
 /** 配置错误映射：点路径 → 中文错误文案。 */
 export type ConfigErrors = Record<string, string>
@@ -104,8 +105,8 @@ function validateOfficial(official: ConfigFile['official'], errors: ConfigErrors
   if (!Number.isInteger(official.threads) || official.threads <= 0) {
     errors['official.threads'] = '官方扫描并发必须为正整数'
   }
-  if (!Number.isInteger(official.port) || official.port < 1 || official.port > 65535) {
-    errors['official.port'] = '官方测试端口必须在 1-65535 之间'
+  if (!Number.isInteger(official.port) || !isOfficialPort(official.port)) {
+    errors['official.port'] = officialPortError(official.port)
   }
   if (!Number.isInteger(official.delay) || official.delay < 0) {
     errors['official.delay'] = '官方延迟阈值必须为非负整数'

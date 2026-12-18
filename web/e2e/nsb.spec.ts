@@ -101,7 +101,8 @@ async function openNsb(
   const page = await context.newPage()
   const errors = trackConsoleErrors(page)
   await page.goto('/nsb')
-  await expect(page.locator('.nsb-controls')).toBeVisible()
+  // 首屏构建与假后端初始化受并发/E2E 构建负载影响，保守放宽等待但断言不变。
+  await expect(page.locator('.nsb-controls')).toBeVisible({ timeout: 15_000 })
   return { page, errors }
 }
 
@@ -195,6 +196,44 @@ function measureSpinnerContrasts() {
   }
   disabledClone.remove()
   return { samples, disabled }
+}
+
+/**
+ * 等待主题切换触发的有限时长 CSS 过渡/动画全部结束。
+ *
+ * 仅设置 `data-theme` 后立刻采样会读到旧主题的 background 过渡中间值（例如
+ * light 的按钮背景搭配 dark 的圆环前景），导致轮询首采样误判通过。这里先强制
+ * 样式/布局刷新并等待一帧，让有限过渡完成注册，再等待所有 `endTime` 有限的
+ * `getAnimations()` 结束；无限旋转的 loading 圆环（`endTime=Infinity`）显式排除，
+ * 避免永远等待。最后再等一帧，确保最终颜色已提交到合成样式。
+ *
+ * @param page 正在采样主题颜色的页面。
+ */
+async function waitForThemeTransitions(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const nextFrame = (): Promise<void> =>
+      new Promise((resolve) => requestAnimationFrame(() => resolve()))
+    void document.documentElement.offsetWidth
+    await nextFrame()
+    for (let round = 0; round < 4; round += 1) {
+      const finiteAnimations = document.getAnimations().filter((animation) => {
+        const endTime = animation.effect?.getComputedTiming().endTime
+        return typeof endTime === 'number' && Number.isFinite(endTime)
+      })
+      if (finiteAnimations.length === 0) {
+        break
+      }
+      await Promise.all(
+        finiteAnimations.map((animation) =>
+          animation.finished.then(
+            () => undefined,
+            () => undefined,
+          ),
+        ),
+      )
+    }
+    await nextFrame()
+  })
 }
 
 test('config/init 回显非标默认值 @1280px', async ({ browser }) => {
@@ -568,14 +607,63 @@ test('非标开始 loading 圆环在明暗主题下对按钮背景对比度 ≥3
   await expect(start).toBeDisabled()
   await expect(start.locator('.ui-spinner')).toBeVisible()
 
+  const variants = ['primary', 'danger', 'secondary', 'ghost', 'default'] as const
+  type Measurement = Awaited<ReturnType<typeof measureSpinnerContrasts>>
+  /**
+   * 单次采样是否已达到稳定阈值（与下方逐项断言条件一致）。
+   *
+   * 在等待主题过渡结束后，轮询仍要求连续两次采样（间隔 150ms）均满足本函数，
+   * 最终低对比度回归（如暗色 arc 2.98/track 1.83）会持续不达标直至轮询超时失败。
+   */
+  const contrastReady = (measurement: Measurement): boolean => {
+    const allSamplesReady = variants.every((variant) => {
+      const item = measurement.samples[variant]
+      if (!item || item.arcContrast < 3 || item.trackContrast < 3) {
+        return false
+      }
+      if (variant !== 'default' && item.opacity !== 1) {
+        return false
+      }
+      return true
+    })
+    return (
+      allSamplesReady &&
+      Math.abs(measurement.disabled.opacity - 0.6) < 0.005 &&
+      measurement.disabled.spinnerCount === 0
+    )
+  }
+
   for (const theme of ['light', 'dark'] as const) {
     await page.evaluate((next) => {
       document.documentElement.dataset.theme = next
     }, theme)
-    // 按钮背景带 120ms 颜色过渡，等主题切换过渡完成后再采样真实合成色。
-    await page.waitForTimeout(250)
-    const { samples, disabled } = await page.evaluate(measureSpinnerContrasts)
-    const variants = ['primary', 'danger', 'secondary', 'ghost', 'default'] as const
+    // 先结构性等待主题切换触发的有限过渡全部结束，避免采到旧背景 + 新前景的中间态。
+    await waitForThemeTransitions(page)
+    // 过渡结束后仍要求连续两次采样（间隔 150ms）均满足完整阈值，用最后一次稳定采样做断言。
+    let measurement: Measurement | undefined
+    await expect
+      .poll(
+        async () => {
+          const first = await page.evaluate(measureSpinnerContrasts)
+          if (!contrastReady(first)) {
+            return false
+          }
+          await page.waitForTimeout(150)
+          const second = await page.evaluate(measureSpinnerContrasts)
+          if (!contrastReady(second)) {
+            return false
+          }
+          measurement = second
+          return true
+        },
+        {
+          timeout: 5_000,
+          intervals: [100, 150, 200],
+          message: `theme=${theme} loading 圆环连续稳定采样未达到对比度阈值`,
+        },
+      )
+      .toBe(true)
+    const { samples, disabled } = measurement as Measurement
     // 采样值仅拼入断言失败信息，避免测试正常通过时向控制台输出诊断日志。
     const summary =
       `theme=${theme} ` +
@@ -846,6 +934,8 @@ test('一键/继续/逐行测速上报目标，测速结果合并且 last-wins @
     targets: Array<{ ip: string; port: number }>
     url?: string
     mode?: string
+    kind?: string
+    tls?: boolean
   }
   expect(batch.targets).toEqual([
     { ip: '104.16.0.1', port: 443 },
@@ -854,6 +944,8 @@ test('一键/继续/逐行测速上报目标，测速结果合并且 last-wins @
   ])
   expect(batch.url).toBe('auto')
   expect(batch.mode).toBe('nsb')
+  expect(batch.kind).toBe('all')
+  expect(batch.tls).toBe(true)
 
   await emitNsb(page, 'speed/progress', {
     snapshot: taskSnapshot({ mode: 'speed', phase: '测速中', percent: 40, running: true, startedAt: 'sp-1' }),
@@ -882,9 +974,13 @@ test('一键/继续/逐行测速上报目标，测速结果合并且 last-wins @
   const continued = (await lastFrame(page, 'speed/batch'))!.data as {
     targets: Array<{ ip: string; port: number }>
     mode?: string
+    kind?: string
+    tls?: boolean
   }
   expect(continued.targets).toEqual([{ ip: '104.16.0.3', port: 443 }])
   expect(continued.mode).toBe('nsb')
+  expect(continued.kind).toBe('continue')
+  expect(continued.tls).toBe(true)
 
   await emitNsb(page, 'speed/complete', {
     outcome: 'complete',
@@ -903,8 +999,15 @@ test('一键/继续/逐行测速上报目标，测速结果合并且 last-wins @
     port: number
     url?: string
     mode?: string
+    tls?: boolean
   }
-  expect(single).toEqual({ ip: '104.16.0.1', port: 443, url: 'auto', mode: 'nsb' })
+  expect(single).toEqual({
+    ip: '104.16.0.1',
+    port: 443,
+    url: 'auto',
+    mode: 'nsb',
+    tls: true,
+  })
 
   await emitNsb(page, 'speed/result', testResult('104.16.0.1', 443, '9.00MB/s'))
   await emitNsb(page, 'speed/complete', {
@@ -919,6 +1022,81 @@ test('一键/继续/逐行测速上报目标，测速结果合并且 last-wins @
   })
   await expect(page.locator('.nsb-results')).toContainText('9.00MB/s')
   await expect(page.locator('.nsb-results')).not.toContainText('5.00MB/s')
+
+  expect(errors).toEqual([])
+  await context.close()
+})
+
+test('关闭“启用 TLS”开关后立即用于单点与批量测速（不保存配置、仍发送 tls:false） @1280px', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const { page, errors } = await openNsb(context)
+
+  await emitNsb(page, 'nsb/result', nsbResult({ ip: '104.16.0.1', port: '443', latency: '10ms' }))
+  await emitNsb(page, 'nsb/result', nsbResult({ ip: '104.16.0.2', port: '8443', latency: '20ms' }))
+  await expect(page.locator('.nsb-results .nsb-ip')).toHaveCount(2)
+
+  // 配置回显 nsb.tls=true；关闭可见开关只改本次表单草稿，不保存配置。
+  const tls = page.getByRole('switch', { name: '启用 TLS' })
+  await expect(tls).toHaveAttribute('aria-checked', 'true')
+  await tls.click()
+  await expect(tls).toHaveAttribute('aria-checked', 'false')
+
+  // 批量一键测速：payload 携带 tls:false，不带保存值 tls:true。
+  await page.getByRole('button', { name: '一键测速' }).click()
+  await expect.poll(async () => Boolean((await lastFrame(page, 'speed/batch'))?.data)).toBe(true)
+  const batch = (await lastFrame(page, 'speed/batch'))!.data as {
+    targets: Array<{ ip: string; port: number }>
+    mode?: string
+    kind?: string
+    tls?: boolean
+  }
+  expect(batch.targets).toEqual([
+    { ip: '104.16.0.1', port: 443 },
+    { ip: '104.16.0.2', port: 8443 },
+  ])
+  expect(batch.mode).toBe('nsb')
+  expect(batch.kind).toBe('all')
+  expect(batch.tls).toBe(false)
+
+  await emitNsb(page, 'speed/complete', {
+    outcome: 'complete',
+    snapshot: taskSnapshot({
+      mode: 'speed',
+      running: false,
+      percent: 100,
+      speedQualified: 2,
+      startedAt: 'tls-batch-off',
+    }),
+  })
+
+  // 单点测速：同一未保存 TLS=false 立即生效。
+  await page.locator('.nsb-results .nsb-results__speed-btn').first().click()
+  await expect.poll(async () => Boolean((await lastFrame(page, 'speed/start'))?.data)).toBe(true)
+  const single = (await lastFrame(page, 'speed/start'))!.data as {
+    ip: string
+    port: number
+    url?: string
+    mode?: string
+    tls?: boolean
+  }
+  expect(single).toEqual({
+    ip: '104.16.0.1',
+    port: 443,
+    url: 'auto',
+    mode: 'nsb',
+    tls: false,
+  })
+
+  // 全程未保存配置，且没有任何测速帧回落到保存值 tls:true。
+  const flags = await readNsbFlags(page)
+  const speedFrames = flags.sent.filter(
+    (frame) => frame.type === 'speed/start' || frame.type === 'speed/batch',
+  )
+  expect(speedFrames).toHaveLength(2)
+  expect(speedFrames.every((frame) => (frame.data as { tls?: boolean }).tls === false)).toBe(true)
+  expect(flags.sent.some((frame) => frame.type === 'config/save')).toBe(false)
 
   expect(errors).toEqual([])
   await context.close()
@@ -1558,7 +1736,7 @@ test('非标结果延迟/丢包/网速数值过滤仅影响展示 @1280px', asyn
   await context.close()
 })
 
-test('测速失败清空非标结果并展示持久提示条 @380px', async ({ browser }) => {
+test('一键测速全部失败时清空非标结果并展示持久提示条 @380px', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   const { page, errors } = await openNsb(context)
 
@@ -1583,8 +1761,12 @@ test('测速失败清空非标结果并展示持久提示条 @380px', async ({ b
       mode: 'speed',
       running: false,
       percent: 100,
-      phase: '测速失败',
+      phase: '测速完成',
       startedAt: 'nsb-fail-e2e',
+      params: { kind: 'all' },
+      speedTotal: 1,
+      speedSuccess: 0,
+      speedFailed: 1,
       speedQualified: 0,
     }),
   })
@@ -1592,8 +1774,12 @@ test('测速失败清空非标结果并展示持久提示条 @380px', async ({ b
   const banner = page.locator('.nsb__speed-notice')
   await expect(banner).toBeVisible()
   await expect(banner).toHaveAttribute('role', 'status')
-  await expect(banner).toContainText('当前前端结果已清空，可使用“上次结果”恢复')
-  await expect(page.locator('.ui-toast-host')).toContainText('测速失败或无合格结果')
+  await expect(banner).toContainText(
+    '最近一次一键测速全部失败，当前前端结果已清空，可使用“上次结果”恢复',
+  )
+  await expect(page.locator('.ui-toast-host')).toContainText(
+    '一键测速全部失败，已清空前端结果，可使用“上次结果”恢复',
+  )
   await expect(page.locator('.nsb-results')).toHaveCount(0)
   await expect(page.locator('.ui-empty__title')).toHaveText('尚无非标结果')
   // 清空结果后提示条仍常驻在结果区，关闭按钮可手动收起。
@@ -1741,7 +1927,7 @@ test('扫描基准保留并叠加测速统计，复验运行中仅显示复验�
   await context.close()
 })
 
-test('跨路由测速失败/停止：日志页期间全局调度仍归属非标并去重，返回后清理与焦点一致 @1280px', async ({
+test('跨路由测速结束清空/停止：日志页期间全局调度仍归属非标并去重，返回后清理与焦点一致 @1280px', async ({
   browser,
 }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
@@ -1756,9 +1942,13 @@ test('跨路由测速失败/停止：日志页期间全局调度仍归属非标�
   await expect(page).toHaveURL(/\/logs$/)
   const failSnapshot = taskSnapshot({
     mode: 'speed',
-    phase: '测速失败',
+    phase: '测速完成',
     running: false,
     percent: 100,
+    params: { kind: 'all' },
+    speedTotal: 1,
+    speedSuccess: 0,
+    speedFailed: 1,
     speedQualified: 0,
     startedAt: 'nsb-route-fail',
   })
@@ -1774,7 +1964,9 @@ test('跨路由测速失败/停止：日志页期间全局调度仍归属非标�
   await emitNsb(page, 'speed/complete', { outcome: 'complete', snapshot: failSnapshot })
   await emitNsb(page, 'task/ended', { outcome: 'complete', snapshot: failSnapshot })
   await expect(
-    page.locator('.ui-toast', { hasText: '测速失败或无合格结果' }),
+    page.locator('.ui-toast', {
+      hasText: '一键测速全部失败，已清空前端结果，可使用“上次结果”恢复',
+    }),
   ).toHaveCount(1)
 
   await page.getByRole('link', { name: '非标优选' }).click()

@@ -12,11 +12,11 @@ func TestResolveURL(t *testing.T) {
 		raw  string
 		want string
 	}{
-		{name: "空串", raw: "", want: DefaultURL},
-		{name: "纯空白", raw: "   ", want: DefaultURL},
-		{name: "auto", raw: "auto", want: DefaultURL},
-		{name: "AUTO 大写", raw: "AUTO", want: DefaultURL},
-		{name: "中文自动选择", raw: "自动选择", want: DefaultURL},
+		{name: "空串", raw: "", want: OKLURL},
+		{name: "纯空白", raw: "   ", want: OKLURL},
+		{name: "auto", raw: "auto", want: OKLURL},
+		{name: "AUTO 大写", raw: "AUTO", want: OKLURL},
+		{name: "中文自动选择", raw: "自动选择", want: OKLURL},
 		{name: "自定义去空白", raw: "  custom.example/x  ", want: "custom.example/x"},
 		{name: "默认地址原样", raw: DefaultURL, want: DefaultURL},
 	}

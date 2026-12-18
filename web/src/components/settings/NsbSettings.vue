@@ -51,15 +51,17 @@ function applyRelink(value: { relink: boolean; relinkHost: string }): void {
           placeholder="https://"
           @update:model-value="set('nsb.sourceURL', $event)"
         />
-        <UiTextarea
-          class="settings-grid__wide"
-          :model-value="config.nsb.mixed"
-          label="混合输入"
-          hint="每行一个目标、网络 URL 或服务端路径；会持久化且内容最先合并。网页非标页切到“混合输入”模式才生效，可再附加文件。"
-          placeholder="1.2.3.4:443&#10;example.com 8443&#10;https://example.com/list.txt"
-          :rows="6"
-          @update:model-value="set('nsb.mixed', $event)"
-        />
+        <div class="settings-grid__wide" data-path="nsb.mixed">
+          <UiTextarea
+            :model-value="config.nsb.mixed"
+            label="混合输入"
+            hint="每行一个目标、网络 URL 或服务端路径；会持久化且内容最先合并。网页非标页切到“混合输入”模式才生效，可再附加文件。"
+            placeholder="1.2.3.4:443&#10;example.com 8443&#10;https://example.com/list.txt"
+            :rows="6"
+            :error="errors['nsb.mixed']"
+            @update:model-value="set('nsb.mixed', $event)"
+          />
+        </div>
         <!--
           三项在配置中并存且都会持久化：后端/CLI 启动按固定顺序合并，而网页非标页
           每次启动只使用当前所选模式（混合可再附加文件）。此处文案必须同时说明这两

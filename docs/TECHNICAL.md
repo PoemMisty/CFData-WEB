@@ -106,6 +106,14 @@ docker/              # 容器入口脚本（data 卷初始化与二进制同步�
   默认/内置代号为 `auto`，后端解析为实际内置探针域名 `probe.609909.xyz`（空串与旧字面
   内置域名兼容回退内置），自定义域名原样保留；设置页“内置”预设写 `auto`、界面展示
   实际内置域名，保存/持久化边界将启用态的空值归一为 `auto`。
+- `official.port` 仅允许 v1 兼容的 13 个官方测试端口：HTTPS `443, 2053, 2083, 2087,
+  2096, 8443` 与 HTTP `80, 8080, 8880, 2052, 2082, 2086, 2095`。校验、CLI
+  `--port`/交互菜单与 WS 官方入口均复用同一端口集合（错误文案列出全部允许端口）；
+  `nsb.fallbackPort` 仍允许 `0–65535`，不受该限制影响。历史结果表格中的其它端口仍可
+  作为单行/批量测速目标，不因该限制被过滤。v1 迁移不静默归一化 `offport`：若旧值不在
+  13 端口内（如 9443/8444），迁移后 `official.port` 保留原值，并在校验、保存与官方页/
+  WS 官方入口/CLI 启动时被拒绝，需在官方页、设置页或 CLI 改为 13 端口之一；前端
+  `UiSelect` 以禁用兜底项“不支持的端口 <值>”保留并展示原值，不静默落空或误显首项。
 - 凭据（GitHub token、EdgeTunnel 密码）只放配置文件或独立凭据文件，不要写入
   命令行或提交到仓库。
 
@@ -340,13 +348,17 @@ cfdata web --addr 0.0.0.0:13335 --user admin --password 'change-me' \
 `0.0.0.0` 与 `::` 映射为 `localhost`，IPv6 使用方括号与端口（`net.JoinHostPort`），
 其余非法地址原样展示。
 
-### 5.2 前端进度保留与测速失败清空
+### 5.2 前端进度保留与测速结束清空
 
 - 进度保留与叠加（G1-15）：`web/src/stores/progress.ts` 在 Pinia 内存中保留官方最近
   扫描基准/`testCount`/测速统计与非标扫描/测速统计，纯函数 `web/src/lib/progress.ts`
   合成展示快照；进度条继续提供 `role=progressbar` 与 aria 数值/文本。官方详细测试
   （标签 `官方详细测试`）更新 `testCount` 并保留扫描基准；测速以当前测速进度为主，
-  叠加保留的扫描/测试统计；非标测速同样叠加保留扫描基准。非标链路复验仅在运行中渲染
+  叠加保留的扫描/测试统计；非标测速同样叠加保留扫描基准。测速进行中的归属展示/记录
+  与结束清空共用 `resolveSpeedOwner(snapshot, results.speedOwner)`：合法
+  `params.section`（`official`/`nsb`）优先，缺失或非法回退 `results.speedOwner`，仍无
+  则默认官方；`speedOwner=null` 或 `params.section` 与当前页归属冲突时，官方/非标进度
+  显示、保留统计写入与结束处理结果保持一致。非标链路复验仅在运行中渲染
   独立 `NsbProgress`（`data-progress-kind="reallink"`、标签 `链路复验进度`），运行期间
   隐藏主线扫描/测速卡片，保留/剔除统计显示 `—`；成功、失败、主动停止或异常结束后复验
   卡片消失并恢复主线卡片（仍保留扫描基准并叠加后续测试/测速统计）。完整性守卫失败
@@ -365,27 +377,46 @@ cfdata web --addr 0.0.0.0:13335 --user admin --password 'change-me' \
   离页再进仍保留，刷新/整页重载清空；新扫描、清空结果或恢复上次结果按对应页面重置。
   成功恢复「上次结果」会丢弃旧测试/测速叠加与旧复验卡片/已应用标记，并按恢复的扫描/
   测试/非标行重建非零进度基准。
-- 测速失败清空（G1-14）：测速结束由 `main.ts` 安装的全局常驻调度器
-  `installSpeedEndedDispatcher` 监听 `task.lastEnded`（`flush='sync'`）按
-  `results.speedOwner` 归属调用 `handleSpeedLifecycleEnd`，不依赖页面路由挂载，切换至
-  `/settings`、`/logs` 等路由时仍执行清理与提示；`task` store 以 `startedAt|outcome`
-  对 `speed/complete` 与 `task/ended` 去重，仅触发一次。`outcome='stopped'` 仅提示
-  “任务已停止”，不清空也不展示失败提示；其余非 `complete`（panic 等）视为异常并清空
-  对应页结果行，toast 保留经 `redactProxyUserinfo` 脱敏的错误原因并附带前端已清空/可用
-  “上次结果”恢复指引；`complete` 且 `phase='测速失败'` 或 `speedQualified=0` 时清空并置
-  持久提示。清空只针对对应页面：官方清 `officialTest`+`officialSpeed`，保留
+- 测速结束与清空（G1-14，2026-12-18 语义更新）：测速结束由 `main.ts` 安装的全局常驻
+  调度器 `installSpeedEndedDispatcher` 监听 `task.lastEnded`（`flush='sync'`）调用
+  `handleSpeedLifecycleEnd`，不依赖页面路由挂载，切换至 `/settings`、`/logs` 等路由时
+  仍执行处理与提示；归属与进行中进度共用 `resolveSpeedOwner`：优先取快照
+  `params.section`（合法值 `official`/`nsb`），缺失或非法时回退
+  `results.speedOwner`，仍无则按官方处理，因此外部/跨页面结束事件以任务
+  分节为准；`task` store 以 `startedAt|outcome` 对 `speed/complete` 与 `task/ended`
+  去重，仅触发一次。
+  - `outcome='stopped'`：仅提示“任务已停止”，不清空结果、不展示失败提示。
+  - 非 `complete`（panic 等异常）：不清空结果，toast 仅展示经 `redactProxyUserinfo`
+    脱敏后的普通异常原因（无原因回退“任务异常结束”），不再宣称“前端结果已清空”。
+  - `rateLimited=true`：不清空结果，仅展示一条 info 的 V1 限流文案
+    “检测到触发速率限制，请稍后重试或更换网络环境”，不叠加完成/清空提示。
+  - 任务级失败（`complete` 且 `phase='测速失败'`）：不清空结果，错误 toast 展示
+    `snapshot.message`（空则回退“测速失败”）。
+  - **仅一键测速全部目标实测失败才清空**：条件为
+    `snapshot.params.kind==='all'`、`outcome='complete'`、非 `rateLimited`、
+    `phase!=='测速失败'`、`speedTotal>0`、`speedSuccess===0`、
+    `speedFailed>=speedTotal`（不再使用 `speedQualified===0`）。单点（`kind='single'`）、
+    继续测速（`kind='continue'`）、数据中心测速（`kind='dc'`）、缺失 `kind` 以及任何
+    有成功记录（即使未达阈值）都不清空。命中时调用 `results.clearResultRows(owner)`
+    只清对应页前端结果行、`progress.markSpeedFailure(owner)` 置结果区持久提示，并只发
+    一条 error toast：`SPEED_CLEARED_TOAST_TEXT`
+    “一键测速全部失败，已清空前端结果，可使用“上次结果”恢复”；
+    结果区提示条文案 `SPEED_CLEARED_BANNER_TEXT`
+    “最近一次一键测速全部失败，当前前端结果已清空，可使用“上次结果”恢复”。
+  - 完成但 `speedSuccess===0 && speedFailed>0`（非一键全失败路径，如单点/继续/DC）：
+    不清空，错误 toast 展示 `snapshot.message`（空则“测速失败”）。
+  - 其余正常完成：展示“官方测速完成/非标测速完成”成功 toast。
+
+  清空只针对对应页面：官方清 `officialTest`+`officialSpeed`，保留
   `officialScan`/`compact`/排序与模式记录/最近 CSV 元数据；非标清
   `nsb`+`nsbSpeed`+残留 `reallink`，保留官方集合与 CSV 元数据；不发送 `task.clear`、
-  不改后端结果。结果区渲染可关闭的 `UiNoticeBanner`（`role=status`，文案
-  `SPEED_CLEARED_BANNER_TEXT`，浅色警告对比度实测 4.53:1 满足 WCAG AA），结果为空时也
-  可见；关闭后经 `nextTick` 聚焦结果区容器（`role=region`、`tabindex=-1`）而非 `body`。
-  同时只发一条失败 toast（`SPEED_CLEARED_TOAST_TEXT` 或脱敏异常原因），不叠加成功提示。
+  不改后端结果。结果区渲染可关闭的 `UiNoticeBanner`（`role=status`，浅色警告对比度实测
+  4.53:1 满足 WCAG AA），结果为空时也可见；关闭后经 `nextTick` 聚焦结果区容器
+  （`role=region`、`tabindex=-1`）而非 `body`。
   限流提前停止：官方批量测速后端收到 `RateLimited=true` 时在最终快照/`speed/complete`/
   `task/ended` 透传 `rateLimited: true` 并写 warn `system/log`，最终快照 `message` 追加
-  V1 文案“检测到触发速率限制，请稍后重试或更换网络环境”但 phase 保持“测速完成”；前端
-  检测到 `payload.rateLimited === true` 时有可用结果则保留结果并显示一条 info 限流提示，
-  无合格结果仍按既有语义清空并只发一条合并限流/清空文案的 error toast，不叠加通用完成
-  提示。
+  V1 文案但 phase 保持“测速完成”；前端检测到 `payload.rateLimited === true` 时仅展示
+  限流 info toast，不清空也不叠加完成提示。
   成功恢复「上次结果」、开始新扫描/测试/测速、清空结果或手动关闭均会收起提示条；浏览器
   回归覆盖官方/非标切换路由失败与停止、恢复→测速基准以及 320/390/1280 明暗布局。
 
@@ -422,7 +453,10 @@ cfdata web --addr 0.0.0.0:13335 --user admin --password 'change-me' \
   实际按钮 DOM 克隆验证 primary/danger/secondary/ghost/默认 spinner 的解析后
   `borderTopColor`/`borderRightColor` 对按钮背景在明暗主题下均 ≥3:1（浅色实测最低
   3.87:1、深色最低 3.95:1；danger 浅色 7.50/4.61、深色 7.30/4.50），并断言非 loading
-  disabled 仍保持 `opacity:0.6` 且无 spinner。
+  disabled 仍保持 `opacity:0.6` 且无 spinner。切换主题后先结构性等待有限时长 CSS
+  过渡/动画全部结束（强制样式刷新并排除无限 spinner 旋转），再用 `expect.poll` 要求
+  连续两次采样（间隔 150ms）均达标并取最后一次稳定采样断言；最终低对比度回归会持续
+  不达标直至轮询超时失败。
 
 ### 5.4 前端布局、控件宽度与移动端 Header 基线
 
@@ -464,6 +498,42 @@ cfdata web --addr 0.0.0.0:13335 --user admin --password 'change-me' \
   不覆盖主题切换、标题右端/右下/右上/中心命中 `.brand` 首页链接而非更新提醒、图标中心
   命中自身，并在 361–382px 断言命中区仅与标题行盒顶缘重叠 ≤1px 且视觉盒位于标题行
   上方；不含 40×40 可见触控尺寸。
+
+### 5.5 官方端口、测速类型、TLS 覆盖与自动选源
+
+- **官方端口（13 个）**：`internal/config/official_ports.go` 是唯一来源，HTTPS 为
+  `443, 2053, 2083, 2087, 2096, 8443`，HTTP 为 `80, 8080, 8880, 2052, 2082, 2086,
+  2095`；提供 `IsOfficialPort`/`OfficialPortsText` 等只读 API。`config.Validate`
+  （配置保存与 WS 官方入口覆盖校验）、CLI `official --port` 帮助与交互菜单均使用该
+  集合；前端 `web/src/lib/official.ts` 同步同一集合与校验文案
+  （`官方端口仅支持 …，实际为 <port>`）。官方页与设置页的测试端口为 `UiSelect`
+  下拉（`data-path="official.port"`，首项 `443 (HTTPS，默认)`）；不匹配的
+  历史/非法 `official.port` 由禁用兜底项“不支持的端口 <值>”保留并展示原值。
+  历史结果表格中的任意端口仍可测速，不做过滤。
+- **批量测速类型 `kind`**：`speed/batch` 新增可选 `kind`
+  （`"all"|"continue"|"dc"`，空串按 `"all"`）；非法值写固定 warn 日志
+  “测速类型非法，测速未启动”且不启动任务。合法 `kind` 写入快照 `params.kind`；
+  `speed/start` 固定写 `params.kind="single"`。前端官方 `useOfficialSpeed` 映射
+  一键→`all`、继续→`continue`、数据中心→`dc`；非标 `useNsbSpeed` 映射一键→`all`、
+  继续→`continue`。
+- **逐目标 TLS 覆盖**：`speed/start`/`speed/batch` 增加可选 `tls?: boolean`，`speed.Item`
+  增加 `TLS *bool`（`measureOptions` 优先 `item.TLS`）。官方忽略请求 `tls`，逐目标按
+  端口经 `netx.IsTLSPort` 判定 fallback scheme（支持同批次混合 HTTPS/HTTP 端口）；
+  非标使用请求 `tls`，未传回退 `nsb.tls`。URL 显式 scheme 优先，裸地址与内置地址使用
+  fallback scheme。WS 为每个批量目标写入非 nil `TLS`；CLI 批量不传覆盖，保持既有
+  行为。前端非标单点与批量 payload 携带 `tls: form.tls`（未保存编辑立即生效），官方
+  不携带 `tls`。
+- **自动测速源**：内置默认优先 OKL（`speed.okl.abrdns.com`），已测不可用回退 CF 默认源
+  `speed.cloudflare.com/__down?bytes=99999999`；两者均不可用回退默认源。`NewSelector`/
+  未 `Prepare`/`Resolve`/`ResolveURL` 对 nil/空/auto 均回退 OKL；`speed/url_status`
+  展示顺序与前端预设顺序保持 CF 在前、内置在后。
+- **配置页保存校验与焦点**：`web/src/lib/configValidation.ts` 镜像 `nsb.mixed` 的
+  8 MiB UTF-8 字节上限；设置页非标分页的混合输入文本域置于 `data-path="nsb.mixed"`
+  容器并绑定字段错误，`UiTextarea` 渲染 `aria-invalid`/`aria-describedby` 与内联错误
+  文案。保存失败阻止 `config/save`，切到首个错误 tab 并在 `nextTick` 后按 `data-path`
+  （或首个 `aria-invalid`）聚焦无效控件；超限时焦点落到该 textarea。单测见
+  `UiTextarea.test.ts`、`NsbSettings.test.ts`、`SettingsView.test.ts`，E2E 见
+  `e2e/settings.spec.ts`（假后端在浏览器内下发 8 MiB+1 字符）。
 
 ## 6. 部署（cron-only）
 

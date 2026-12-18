@@ -227,7 +227,7 @@ func TestExecuteNSBDefaultSpeedEnabled(t *testing.T) {
 	if !fx.speedTLS {
 		t.Fatal("默认 nsb.tls=true 时测速应启用 TLS")
 	}
-	// 默认 auto 地址应经可用性自动选源解析（探测失败时回退 CF）。
+	// 默认 auto 地址应经可用性自动选源解析（探测失败时两者均不可用，回退 CF 官方源）。
 	if fx.speedURL != speed.DefaultURL {
 		t.Fatalf("auto 测速地址应解析为 CF，实际 %q", fx.speedURL)
 	}

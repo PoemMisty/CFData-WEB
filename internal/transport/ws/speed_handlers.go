@@ -48,6 +48,7 @@ const (
 	speedStartLabel         = "测速"
 	speedBusyMessage        = "已有任务在运行，测速未启动"
 	speedModeMessage        = "测速模式非法，测速未启动"
+	speedKindMessage        = "测速类型非法，测速未启动"
 	speedTargetMessage      = "测速目标无效，测速未启动"
 	speedEmptyTargetsMsg    = "没有可测速的目标，测速未启动"
 	speedLimitDisabledMsg   = "测速数量上限未启用，测速未启动"
@@ -84,6 +85,8 @@ type speedStartRequest struct {
 	URL string `json:"url"`
 	// Mode 是可选配置分节选择：official（缺省）或 nsb。
 	Mode string `json:"mode"`
+	// TLS 是可选 TLS 开关覆盖（仅 nsb 生效；未传回退 cfg.NSB.TLS；official 忽略）。
+	TLS *bool `json:"tls,omitempty"`
 }
 
 // speedBatchRequest 是 speed/batch 的请求负载。
@@ -94,6 +97,10 @@ type speedBatchRequest struct {
 	URL string `json:"url"`
 	// Mode 是可选配置分节选择：official（缺省）或 nsb。
 	Mode string `json:"mode"`
+	// Kind 是测速类型：all（缺省）/continue/dc，用于快照 params.kind 与前端结束语义。
+	Kind string `json:"kind"`
+	// TLS 是可选 TLS 开关覆盖（仅 nsb 生效；未传回退 cfg.NSB.TLS；official 忽略）。
+	TLS *bool `json:"tls,omitempty"`
 }
 
 // speedTarget 是批量测速的单个目标。
@@ -214,7 +221,7 @@ func newSpeedHandlers(ctrl *TaskController, store *config.Store, logs *LogHub, l
 		measure:   speed.Measure,
 		runBatch:  speed.RunBatch,
 		dialerFor: dialerFor,
-		// 默认 Selector 不做探测（clientFor 为 nil 时仅 Resolve 到默认 CF）；需要
+		// 默认 Selector 不做探测（clientFor 为 nil 时仅 Resolve 到内置源 OKLURL）；需要
 		// 探测时由装配层经 WithSelector 注入管理面代理客户端构造的选择器。
 		selector: speed.NewSelector(nil),
 	}
@@ -249,7 +256,7 @@ func RegisterSpeedHandlers(reg *Registry, ctrl *TaskController, store *config.St
 
 // RegisterSpeedHandlersWithSelector 是 RegisterSpeedHandlers 的带选择器版本。
 //
-// selector 为 nil 时使用不做探测的默认选择器（仅 Resolve 到默认 CF）。装配层传入
+// selector 为 nil 时使用不做探测的默认选择器（仅 Resolve 到内置源 OKLURL）。装配层传入
 // 与 `SpeedURLStatusSender` 相同的实例，使 action 时自动选源与连接后下发状态一致。
 // 参数与错误语义同 RegisterSpeedHandlers。
 func RegisterSpeedHandlersWithSelector(
@@ -305,6 +312,8 @@ type speedSingleRequest struct {
 	port int
 	// url 是请求携带的测速地址（可空，空时回退分节地址）。
 	url string
+	// tls 是请求携带的 TLS 覆盖（可选，仅 nsb 生效；nil 表示未传）。
+	tls *bool
 }
 
 // handleStart 处理 speed/start：校验目标与模式后启动单点测速任务。
@@ -328,7 +337,7 @@ func (h *speedHandlers) handleStart(env Envelope) error {
 		return nil
 	}
 	cfg := h.store.Get()
-	request := speedSingleRequest{cfg: cfg, mode: mode, ip: ip, port: req.Port, url: req.URL}
+	request := speedSingleRequest{cfg: cfg, mode: mode, ip: ip, port: req.Port, url: req.URL, tls: req.TLS}
 	body := func(ctx context.Context, session *task.Session) {
 		h.runSingleTask(ctx, session, request)
 	}
@@ -354,6 +363,11 @@ func (h *speedHandlers) handleBatch(env Envelope) error {
 		h.logs.Log(LogLevelWarn, "speed", speedModeMessage)
 		return nil
 	}
+	kind, ok := resolveSpeedKind(req.Kind)
+	if !ok {
+		h.logs.Log(LogLevelWarn, "speed", speedKindMessage)
+		return nil
+	}
 	items := filterSpeedTargets(req.Targets)
 	if len(items) == 0 {
 		h.logs.Log(LogLevelWarn, "speed", speedEmptyTargetsMsg)
@@ -365,10 +379,11 @@ func (h *speedHandlers) handleBatch(env Envelope) error {
 		h.logs.Log(LogLevelWarn, "speed", speedLimitDisabledMsg)
 		return nil
 	}
+	applyBatchTLS(items, cfg, mode, req.TLS)
 	body := func(ctx context.Context, session *task.Session) {
 		h.runBatchTask(ctx, session, cfg, mode, items, req.URL)
 	}
-	params := speedBatchParams(mode, len(items))
+	params := speedBatchParams(mode, kind, len(items))
 	if !h.ctrl.Start(context.Background(), speedStartLabel, "speed", params, body) {
 		h.logs.Log(LogLevelWarn, "speed", speedBusyMessage)
 	}
@@ -395,7 +410,7 @@ func (h *speedHandlers) runSingleTask(ctx context.Context, session *task.Session
 		IP:        req.ip,
 		Port:      req.port,
 		URL:       h.resolveSpeedURL(req.cfg, speedFallbackURL(req.url, section.URL)),
-		EnableTLS: speedSingleTLS(req.cfg, req.mode, req.port),
+		EnableTLS: speedSingleTLS(req.cfg, req.mode, req.port, req.tls),
 		Dialer:    h.dialerFor(req.cfg),
 	}
 	if req.mode == speedModeOfficial {
@@ -447,7 +462,7 @@ func (h *speedHandlers) runBatchTask(ctx context.Context, session *task.Session,
 	opts := speed.BatchOptions{
 		Items:     items,
 		URL:       h.resolveSpeedURL(cfg, speedFallbackURL(payloadURL, section.URL)),
-		EnableTLS: speedBatchTLS(cfg, mode),
+		EnableTLS: speedBatchTLS(cfg, mode, nil),
 		Threads:   section.Threads,
 		MinMB:     section.MinMB,
 		Limit:     section.Limit,
@@ -654,25 +669,67 @@ func speedURLExtrasFromConfig(cfg config.File) []string {
 	return extras
 }
 
+// speedNSBTLS 返回非标测速的 TLS 选择：请求显式覆盖优先，否则回退配置。
+func speedNSBTLS(cfg config.File, override *bool) bool {
+	if override != nil {
+		return *override
+	}
+	return cfg.NSB.TLS
+}
+
 // speedSingleTLS 返回单点测速的 TLS 选择。
 //
-// 对齐 legacy：官方按目标端口经 netx.IsTLSPort 判断，非标直接使用 nsb.tls。
-func speedSingleTLS(cfg config.File, mode string, port int) bool {
+// 对齐需求：官方忽略请求 TLS，按目标端口经 netx.IsTLSPort 判断；非标使用请求
+// 显式 TLS 覆盖，未传时回退 nsb.tls。
+func speedSingleTLS(cfg config.File, mode string, port int, override *bool) bool {
 	if mode == speedModeNSB {
-		return cfg.NSB.TLS
+		return speedNSBTLS(cfg, override)
 	}
 	return netx.IsTLSPort(port)
 }
 
-// speedBatchTLS 返回批量测速的 TLS 选择。
+// speedBatchTLS 返回批量测速的默认 TLS 选择（仅在目标未携带逐项覆盖时生效）。
 //
-// 对齐 legacy：官方按配置的 official.port 经 netx.IsTLSPort 判断，非标直接使用
-// nsb.tls。
-func speedBatchTLS(cfg config.File, mode string) bool {
+// 官方保持按配置 official.port 判定作为兜底（WS 路径随后为每个目标写入逐项覆盖）；
+// 非标使用请求显式 TLS 覆盖或回退 nsb.tls。
+func speedBatchTLS(cfg config.File, mode string, override *bool) bool {
 	if mode == speedModeNSB {
-		return cfg.NSB.TLS
+		return speedNSBTLS(cfg, override)
 	}
 	return netx.IsTLSPort(cfg.Official.Port)
+}
+
+// applyBatchTLS 为批量测速的每个目标写入逐目标 TLS 覆盖。
+//
+// 官方按每个目标自身端口经 netx.IsTLSPort 判定，支持同一批次混合 HTTPS/HTTP
+// 端口；非标统一使用请求 TLS（未传回退 nsb.tls），目标端口不参与判定。
+func applyBatchTLS(items []speed.Item, cfg config.File, mode string, override *bool) {
+	for i := range items {
+		value := netx.IsTLSPort(items[i].Port)
+		if mode == speedModeNSB {
+			value = speedNSBTLS(cfg, override)
+		}
+		tls := value
+		items[i].TLS = &tls
+	}
+}
+
+// resolveSpeedKind 解析批量测速类型：空串缺省为 all，仅 all/continue/dc 合法。
+//
+// 返回解析后的类型与是否合法；非法值由调用方写固定日志且不启动任务。
+func resolveSpeedKind(raw string) (string, bool) {
+	switch strings.TrimSpace(raw) {
+	case "":
+		return "all", true
+	case "all":
+		return "all", true
+	case "continue":
+		return "continue", true
+	case "dc":
+		return "dc", true
+	default:
+		return "", false
+	}
 }
 
 // validSpeedTarget 规范化并校验单个测速目标，返回去空白后的 IP 与是否有效。
@@ -727,12 +784,13 @@ func decodeSpeedPayload(raw json.RawMessage, out any) error {
 // 键名用 "section" 而非 "mode"，避免与 task.Snapshot.Mode（恒为 "speed"）同名
 // 不同义；值仍为 official/nsb。
 func speedStartParams(mode, ip string, port int) map[string]any {
-	return map[string]any{"section": mode, "ip": ip, "port": port}
+	return map[string]any{"section": mode, "ip": ip, "port": port, "kind": "single"}
 }
 
-// speedBatchParams 构造批量测速任务的快照参数（只含分节与目标数）。
+// speedBatchParams 构造批量测速任务的快照参数（分节、类型与目标数）。
 //
-// 键名用 "section" 的原因同 speedStartParams。
-func speedBatchParams(mode string, count int) map[string]any {
-	return map[string]any{"section": mode, "targets": count}
+// 键名用 "section" 的原因同 speedStartParams；kind 取值 all/continue/dc，前端据此
+// 判断是否属于“一键测速”并决定全失败时是否清空结果。
+func speedBatchParams(mode, kind string, count int) map[string]any {
+	return map[string]any{"section": mode, "targets": count, "kind": kind}
 }

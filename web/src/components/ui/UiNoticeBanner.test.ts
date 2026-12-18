@@ -24,7 +24,7 @@ describe('UiNoticeBanner', () => {
                       shown.value = false
                     },
                   },
-                  { default: () => '测速失败提示' },
+                  { default: () => '测速结束清空提示' },
                 )
               : null,
             h(

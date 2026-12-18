@@ -96,7 +96,7 @@ function runSpeedOne(ctx: OfficialSpeedContext, row: { ip: string; port: number 
   dispatchSpeed(ctx, 'speed/start', payload, () => toast.info(`已开始测速 ${row.ip}`))
 }
 
-/** 批量测速：all=全部测试行，continue=尚无测速文本的行。 */
+/** 批量测速：all=全部测试行（kind all），continue=尚无测速文本的行（kind continue）。 */
 function batchSpeed(ctx: OfficialSpeedContext, mode: 'all' | 'continue'): void {
   const { options, toast } = ctx
   if (!options.canSpeed.value || options.pending.value) {
@@ -110,7 +110,10 @@ function batchSpeed(ctx: OfficialSpeedContext, mode: 'all' | 'continue'): void {
     toast.info(mode === 'continue' ? '没有未测速的结果' : '暂无可测速的测试结果')
     return
   }
-  const payload = attachSpeedUrl<SpeedBatchPayload>({ targets, mode: 'official' }, options)
+  const payload = attachSpeedUrl<SpeedBatchPayload>(
+    { targets, mode: 'official', kind: mode === 'all' ? 'all' : 'continue' },
+    options,
+  )
   dispatchSpeed(ctx, 'speed/batch', payload, () =>
     toast.success(`已开始测速 ${targets.length} 个 IP`),
   )
@@ -130,7 +133,10 @@ function runSpeedDC(ctx: OfficialSpeedContext, dc: string): void {
     toast.info('该数据中心暂无测试结果，请先测试该数据中心')
     return
   }
-  const payload = attachSpeedUrl<SpeedBatchPayload>({ targets, mode: 'official' }, options)
+  const payload = attachSpeedUrl<SpeedBatchPayload>(
+    { targets, mode: 'official', kind: 'dc' },
+    options,
+  )
   dispatchSpeed(ctx, 'speed/batch', payload, () =>
     toast.success(`已开始测速数据中心 ${dcLabel(dc)} 的 ${targets.length} 个 IP`),
   )

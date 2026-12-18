@@ -194,7 +194,7 @@ test('官方恢复上次结果清旧叠加/提示并按恢复行重建基线，�
   await page.goto('/')
   await expect(page.locator('.official-controls')).toBeVisible()
 
-  // 旧扫描/详细测试叠加（10/8、测试 9）后触发测速失败提示条。
+  // 旧扫描/详细测试叠加（10/8、测试 9）后触发测速结束清空提示条。
   await emitOfficial(page, 'official/progress', {
     snapshot: taskSnapshot({
       label: '官方优选扫描',
@@ -237,9 +237,13 @@ test('官方恢复上次结果清旧叠加/提示并按恢复行重建基线，�
     outcome: 'complete',
     snapshot: taskSnapshot({
       mode: 'speed',
-      phase: '测速失败',
+      phase: '测速完成',
       percent: 100,
       running: false,
+      params: { kind: 'all' },
+      speedTotal: 1,
+      speedSuccess: 0,
+      speedFailed: 1,
       speedQualified: 0,
       startedAt: 'old-official-speed',
     }),
@@ -400,9 +404,13 @@ test('非标恢复上次结果清旧复验卡片/提示并按恢复行重建基�
     outcome: 'complete',
     snapshot: taskSnapshot({
       mode: 'speed',
-      phase: '测速失败',
+      phase: '测速完成',
       percent: 100,
       running: false,
+      params: { kind: 'all' },
+      speedTotal: 1,
+      speedSuccess: 0,
+      speedFailed: 1,
       speedQualified: 0,
       startedAt: 'old-nsb-speed',
     }),

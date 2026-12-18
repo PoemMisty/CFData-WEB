@@ -106,13 +106,24 @@ func TestBuildSpeedURLStatusEnvelopeReady(t *testing.T) {
 func TestResolveSpeedURLUsesSelector(t *testing.T) {
 	env := newSpeedTestEnv(t)
 	cfg := config.Default()
-	// 注入一个 CF 不可用、内置可用的选择器，验证 auto 回退内置源。
+	// 默认选择器未 Prepare 时 auto 按新默认回退内置源 OKLURL。
+	if got := env.handlers.resolveSpeedURL(cfg, "auto"); got != speed.OKLURL {
+		t.Fatalf("默认 auto 应回退内置源，实际 %q", got)
+	}
+	// 注入一个 CF 可用、内置不可用的选择器：内置优先但不可用时回退 CF 官方源。
+	cfSel := newTestSelector("speed.cloudflare.com")
+	cfSel.Prepare(context.Background(), nil)
+	env.handlers.selector = cfSel
+	if got := env.handlers.resolveSpeedURL(cfg, "auto"); got != speed.DefaultURL {
+		t.Fatalf("内置不可用应回退 CF 官方源，实际 %q", got)
+	}
+	// 再注入内置可用、CF 不可用的选择器：auto 优先内置源。
 	sel := newTestSelector(speed.OKLURL)
 	sel.Prepare(context.Background(), nil)
 	env.handlers.selector = sel
 
 	if got := env.handlers.resolveSpeedURL(cfg, "auto"); got != speed.OKLURL {
-		t.Fatalf("auto 应回退内置源，实际 %q", got)
+		t.Fatalf("auto 应优先内置源，实际 %q", got)
 	}
 	if got := env.handlers.resolveSpeedURL(cfg, ""); got != speed.OKLURL {
 		t.Fatalf("空值应按自动选源，实际 %q", got)

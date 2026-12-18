@@ -50,8 +50,8 @@ func validateOfficial(o Official) error {
 	if o.Threads <= 0 {
 		return fmt.Errorf("official.threads 必须为正整数，实际为 %d", o.Threads)
 	}
-	if o.Port < 1 || o.Port > 65535 {
-		return fmt.Errorf("official.port 必须在 1-65535 之间，实际为 %d", o.Port)
+	if !IsOfficialPort(o.Port) {
+		return fmt.Errorf("official.port 仅支持 %s，实际为 %d", OfficialPortsText(), o.Port)
 	}
 	if o.Delay < 0 {
 		return fmt.Errorf("official.delay 不能为负数，实际为 %d", o.Delay)

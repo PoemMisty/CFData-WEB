@@ -121,7 +121,7 @@ function restoreLastResult(ctx: LastResultContext, target: LastResultPayload): b
     results.restoreNSB({ results: nsb })
     progress.restoreNsbProgress(nsb)
   }
-  // 恢复成功后清除对应页面的测速失败清空提示（结果区提示条随之消失）。
+  // 恢复成功后清除对应页面的测速结束清空提示（结果区提示条随之消失）。
   progress.clearSpeedFailure(target.mode)
   const csv = target.mode === 'official' ? (target.testCsv ?? target.scanCsv) : target.csv
   if (csv) {

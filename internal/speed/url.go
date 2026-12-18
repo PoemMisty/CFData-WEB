@@ -10,21 +10,21 @@ import (
 // 内置测速地址常量。
 //
 // 这些地址不含 scheme，实际协议由调用方根据目标端口或 TLS 开关以 fallbackScheme
-// 决定（见 ParseURL）。顺序即 CandidateURLs 返回顺序：默认（CF 官方）与
-// 备用测速源。
+// 决定（见 ParseURL）。OKLURL 是默认内置源，DefaultURL 是官方备用源。
+// 顺序即 CandidateURLs 返回顺序：官方（CF）在前、内置在后（仅用于状态列表展示）。
 const (
 	// AutoURL 是“自动选择”的占位值。
 	AutoURL = "auto"
-	// DefaultURL 是默认的 CF 官方测速地址。
+	// DefaultURL 是 CF 官方测速地址（自动选源时内置源不可用则回退此地址）。
 	DefaultURL = "speed.cloudflare.com/__down?bytes=99999999"
-	// OKLURL 是备用测速源（speed.okl.abrdns.com），作为 CF 不可用时的回退候选。
+	// OKLURL 是内置测速源（speed.okl.abrdns.com），为自动选源的默认优先地址。
 	OKLURL = "speed.okl.abrdns.com"
 )
 
 // autoURLText 是“自动选择”的中文别名，兼容 legacy UI 输入。
 const autoURLText = "自动选择"
 
-// CandidateURLs 返回内置候选地址的副本，顺序为 Default 与 OKLURL。
+// CandidateURLs 返回内置候选地址的副本，顺序为 Default（CF 官方）与 OKLURL（内置）。
 //
 // 返回的是新切片，调用方可随意修改而不影响包内状态。本函数不读取任何全局可变
 // 状态，可并发调用。
@@ -42,12 +42,12 @@ func IsAutoURL(raw string) bool {
 
 // ResolveURL 把用户输入解析为具体测速地址（保守回退）。
 //
-// 空串或自动选择返回 DefaultURL；其余返回去除首尾空白后的原值。本函数不做探测；
-// 基于可用性的自动选源由 Selector.Resolve 负责（见 selector.go）。
+// 空串或自动选择返回内置默认地址 OKLURL；其余返回去除首尾空白后的原值。本函数
+// 不做探测；基于可用性的自动选源由 Selector.Resolve 负责（见 selector.go）。
 func ResolveURL(raw string) string {
 	value := strings.TrimSpace(raw)
 	if IsAutoURL(value) {
-		return DefaultURL
+		return OKLURL
 	}
 	return value
 }

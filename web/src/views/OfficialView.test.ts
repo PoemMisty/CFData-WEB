@@ -274,7 +274,7 @@ describe('OfficialView', () => {
     const { view, fake } = mountPage()
     await flushPromises()
 
-    await view.find('[data-path="official.port"] input').setValue('8443')
+    await view.find('[data-path="official.port"] select').setValue('8443')
     await view.get('.official__start').trigger('click')
 
     const frame = fake.sent.find((item) => item.type === 'official/start')
@@ -542,24 +542,29 @@ describe('OfficialView', () => {
     expect(batch.mode).toBe('official')
   })
 
-  it('非法数值阻止发送并聚焦首个错误，修正后可发送', async () => {
-    const { view, fake } = mountPage()
+  it('非法端口阻止发送并聚焦首个错误，修正后可发送', async () => {
+    const { view, fake, config } = mountPage()
     await flushPromises()
+    document.body.appendChild(view.element)
 
-    await view.find('[data-path="official.port"] input').setValue('0')
+    const bad = fullConfig()
+    bad.official.port = 1234
+    config.applyConfig(bad)
+    await flushPromises()
     await view.get('.official__start').trigger('click')
     await flushPromises()
     expect(fake.sent.some((item) => item.type === 'official/start')).toBe(false)
-    expect(view.text()).toContain('端口必须为 1–65535 的整数')
+    expect(view.text()).toContain(
+      '官方端口仅支持 443、2053、2083、2087、2096、8443、80、8080、8880、2052、2082、2086、2095，实际为 1234',
+    )
     expect(
-      view.find('[data-path="official.port"] input').attributes('aria-invalid'),
+      view.find('[data-path="official.port"] select').attributes('aria-invalid'),
     ).toBe('true')
+    expect(document.activeElement).toBe(
+      view.find('[data-path="official.port"] select').element,
+    )
 
-    await view.find('[data-path="official.port"] input').setValue('70000')
-    await view.get('.official__start').trigger('click')
-    expect(fake.sent.some((item) => item.type === 'official/start')).toBe(false)
-
-    await view.find('[data-path="official.port"] input').setValue('8443')
+    await view.find('[data-path="official.port"] select').setValue('8443')
     await view.get('.official__start').trigger('click')
     expect(fake.sent.filter((item) => item.type === 'official/start')).toHaveLength(1)
   })
@@ -633,36 +638,36 @@ describe('OfficialView', () => {
 
   it('已编辑后 config 到达不覆盖；“载入当前设置”强制同步；“恢复默认”后不被覆盖', async () => {
     const { view, config } = mountPage()
-    const portInput = () =>
-      view.find('[data-path="official.port"] input').element as HTMLInputElement
+    const portSelect = () =>
+      view.find('[data-path="official.port"] select').element as HTMLSelectElement
     await flushPromises()
 
-    await view.find('[data-path="official.port"] input').setValue('8443')
+    await view.find('[data-path="official.port"] select').setValue('8443')
     await flushPromises()
-    expect(portInput().value).toBe('8443')
+    expect(portSelect().value).toBe('8443')
 
     // 用户已编辑：新配置到达不应覆盖草稿。
     const first = fullConfig()
-    first.official.port = 1234
+    first.official.port = 2053
     config.applyConfig(first)
     await flushPromises()
-    expect(portInput().value).toBe('8443')
+    expect(portSelect().value).toBe('8443')
 
     // 载入当前设置强制同步到配置值。
     await view.get('.official-controls__load').trigger('click')
     await flushPromises()
-    expect(portInput().value).toBe('1234')
+    expect(portSelect().value).toBe('2053')
 
     // 恢复默认后标记为已编辑，后续配置不再覆盖。
     await view.get('.official-controls__defaults').trigger('click')
     await flushPromises()
-    expect(portInput().value).toBe('443')
+    expect(portSelect().value).toBe('443')
 
     const third = fullConfig()
-    third.official.port = 7777
+    third.official.port = 8080
     config.applyConfig(third)
     await flushPromises()
-    expect(portInput().value).toBe('443')
+    expect(portSelect().value).toBe('443')
   })
 
   it('speed 任务显示测速进度且不算其他任务', async () => {
@@ -692,6 +697,78 @@ describe('OfficialView', () => {
     task.applyProgress(snapshot({ mode: 'nsb', running: true }))
     await flushPromises()
     expect(view.text()).toContain('其他任务运行中')
+  })
+
+  it('进行中测速进度与结束规则同源：合法 section 优先、缺失回退 speedOwner、null 归官方', async () => {
+    const { view } = mountPage()
+    const task = useTaskStore()
+    const results = useResultsStore()
+    const progress = useProgressStore()
+    await flushPromises()
+
+    // 缺 params.section 且 speedOwner=null：默认归官方展示并记录。
+    expect(results.speedOwner).toBeNull()
+    task.applyProgress(
+      snapshot({ mode: 'speed', running: true, phase: '测速中', percent: 20 }),
+    )
+    await flushPromises()
+    expect(view.get('[role="progressbar"]').attributes('aria-label')).toBe('官方测速进度')
+    expect(progress.officialSpeed?.percent).toBe(20)
+
+    // 非法 section 且 speedOwner=null：同样默认官方。
+    task.applyProgress(
+      snapshot({
+        mode: 'speed',
+        running: true,
+        phase: '测速中',
+        percent: 25,
+        params: { section: 'invalid', kind: 'all' },
+      }),
+    )
+    await flushPromises()
+    expect(view.get('[role="progressbar"]').attributes('aria-label')).toBe('官方测速进度')
+    expect(progress.officialSpeed?.percent).toBe(25)
+
+    // 快照 section=official 与 speedOwner=nsb 冲突时以 section 为准，归官方并记录。
+    results.setSpeedOwner('nsb')
+    task.applyProgress(
+      snapshot({
+        mode: 'speed',
+        running: true,
+        phase: '测速中',
+        percent: 35,
+        params: { section: 'official', kind: 'all' },
+      }),
+    )
+    await flushPromises()
+    expect(view.get('[role="progressbar"]').attributes('aria-label')).toBe('官方测速进度')
+    expect(progress.officialSpeed?.percent).toBe(35)
+
+    // 快照 section=nsb 覆盖 speedOwner=official：官方不展示、不误记录，并提示其他任务。
+    results.setSpeedOwner('official')
+    task.applyProgress(
+      snapshot({
+        mode: 'speed',
+        running: true,
+        phase: '测速中',
+        percent: 45,
+        params: { section: 'nsb', kind: 'all' },
+      }),
+    )
+    await flushPromises()
+    expect(view.find('[role="progressbar"]').exists()).toBe(false)
+    expect(view.text()).toContain('其他任务运行中')
+    expect(progress.officialSpeed?.percent).toBe(35)
+
+    // 缺失 section 且 speedOwner=nsb：回退非标，不覆盖官方保留统计。
+    results.setSpeedOwner('nsb')
+    task.applyProgress(
+      snapshot({ mode: 'speed', running: true, phase: '测速中', percent: 55 }),
+    )
+    await flushPromises()
+    expect(view.find('[role="progressbar"]').exists()).toBe(false)
+    expect(view.text()).toContain('其他任务运行中')
+    expect(progress.officialSpeed?.percent).toBe(35)
   })
 
   it('归属非标的 speed 结束不在官方页提示官方测速完成', async () => {
@@ -1439,7 +1516,7 @@ describe('OfficialView', () => {
     expect(view.find('.test-results .ip-origin-marker').exists()).toBe(false)
   })
 
-  it('官方测速失败时仅清空详细测试与测速，保留扫描/精简与 CSV 元数据并展示持久提示条', async () => {
+  it('官方一键测速全部失败后仅清空详细测试与测速，保留扫描/精简与 CSV 元数据并展示持久提示条', async () => {
     const { view } = mountPage()
     const task = useTaskStore()
     const results = useResultsStore()
@@ -1470,9 +1547,12 @@ describe('OfficialView', () => {
       snapshot: snapshot({
         mode: 'speed',
         label: '测速',
-        phase: '测速失败',
+        phase: '测速完成',
         running: false,
-        speedQualified: 3,
+        speedTotal: 2,
+        speedSuccess: 0,
+        speedFailed: 2,
+        params: { kind: 'all' },
         startedAt: 'official-fail-phase',
       }),
     })
@@ -1511,7 +1591,7 @@ describe('OfficialView', () => {
     expect(view.find('.official__speed-notice').exists()).toBe(false)
   })
 
-  it('关闭测速失败提示条后焦点落到结果区而非 body', async () => {
+  it('关闭测速结束清空提示条后焦点落到结果区而非 body', async () => {
     const { view } = mountPage()
     const task = useTaskStore()
     const results = useResultsStore()
@@ -1524,9 +1604,12 @@ describe('OfficialView', () => {
       outcome: 'complete',
       snapshot: snapshot({
         mode: 'speed',
-        phase: '测速失败',
+        phase: '测速完成',
         running: false,
-        speedQualified: 0,
+        speedTotal: 1,
+        speedSuccess: 0,
+        speedFailed: 1,
+        params: { kind: 'all' },
         startedAt: 'official-focus',
       }),
     })
@@ -1546,7 +1629,7 @@ describe('OfficialView', () => {
     expect(region.getAttribute('aria-label')).toBe('官方结果区域')
   })
 
-  it('官方测速完成但合格数为 0 时清空并提示；用户停止不清空也不提示', async () => {
+  it('一键测速全部失败时清空并提示；用户停止不清空也不提示', async () => {
     const first = mountPage()
     const task = useTaskStore()
     const results = useResultsStore()
@@ -1563,7 +1646,10 @@ describe('OfficialView', () => {
         label: '测速',
         phase: '测速完成',
         running: false,
-        speedQualified: 0,
+        speedTotal: 2,
+        speedSuccess: 0,
+        speedFailed: 2,
+        params: { kind: 'all' },
         startedAt: 'official-zero',
       }),
     })
@@ -1612,7 +1698,7 @@ describe('OfficialView', () => {
     ).toBe(false)
   })
 
-  it('恢复上次结果、清空结果与开始新任务会清除测速失败提示条', async () => {
+  it('恢复上次结果、清空结果与开始新任务会清除测速结束清空提示条', async () => {
     const { view, fake } = mountPage()
     const task = useTaskStore()
     const results = useResultsStore()
@@ -1626,8 +1712,12 @@ describe('OfficialView', () => {
         snapshot: snapshot({
           mode: 'speed',
           label: '测速',
-          phase: '测速失败',
+          phase: '测速完成',
           running: false,
+          speedTotal: 1,
+          speedSuccess: 0,
+          speedFailed: 1,
+          params: { kind: 'all' },
           startedAt,
         }),
       })

@@ -8,7 +8,7 @@ export interface SelectOption {
 </script>
 
 <script setup lang="ts">
-import { useId } from 'vue'
+import { computed, useId } from 'vue'
 
 const props = withDefaults(
   defineProps<{
@@ -19,6 +19,14 @@ const props = withDefaults(
     error?: string
     placeholder?: string
     disabled?: boolean
+    /**
+     * 非空不匹配值的兜底展示文案生成器。
+     *
+     * `modelValue` 不在 `options` 中（如后端持久化的旧值/非法端口）时，渲染
+     * 原生 `disabled` 选项展示该文案并保留原值，避免静默落空或误显首项；
+     * 省略时使用“不支持的选项：<value>”。
+     */
+    fallbackLabel?: (value: string) => string
   }>(),
   {
     label: '',
@@ -26,6 +34,7 @@ const props = withDefaults(
     error: '',
     placeholder: '',
     disabled: false,
+    fallbackLabel: (value: string) => `不支持的选项：${value}`,
   },
 )
 
@@ -34,6 +43,15 @@ const emit = defineEmits<{ (event: 'update:modelValue', value: string): void }>(
 const selectId = useId()
 const hintId = `${selectId}-hint`
 const errorId = `${selectId}-error`
+
+/** 当前值是否与某个选项匹配；空值交给 placeholder 处理，不追加兜底项。 */
+const matched = computed(
+  () =>
+    props.modelValue === '' || props.options.some((option) => option.value === props.modelValue),
+)
+
+/** 不匹配值的可见兜底文案。 */
+const fallbackText = computed(() => props.fallbackLabel(props.modelValue))
 
 /** 把原生 change 事件转为 v-model 更新。 */
 function handleChange(event: Event): void {
@@ -55,6 +73,7 @@ function handleChange(event: Event): void {
         @change="handleChange"
       >
         <option v-if="placeholder" value="" disabled>{{ placeholder }}</option>
+        <option v-if="!matched" :value="modelValue" disabled>{{ fallbackText }}</option>
         <option
           v-for="option in options"
           :key="option.value"

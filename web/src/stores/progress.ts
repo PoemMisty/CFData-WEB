@@ -14,7 +14,7 @@ import type {
 import type { SpeedOwner } from './results'
 
 /**
- * 进度展示 store：保留扫描基准并叠加后续任务统计，同时记录测速失败清空提示。
+ * 进度展示 store：保留扫描基准并叠加后续任务统计，同时记录测速结束清空提示。
  *
  * 状态保存在 Pinia 内存中（离页再进仍保留，刷新/重载清空）；由动作层在开始
  * 新扫描、清空结果等时机显式 reset，避免不同页面相互清空。所有快照写入均为
@@ -41,7 +41,7 @@ export const useProgressStore = defineStore('progress', () => {
    */
   const nsbReallinkApplied = ref(false)
   /**
-   * 两个页面最近一次测速失败/无合格结果导致前端结果清空的状态。
+   * 两个页面最近一次一键测速全部目标实测失败导致前端结果清空的状态。
    *
    * 与结果表清空分离保存：结果表可被用户手动恢复/清空，提示条也随恢复、新任务
    * 或清空结果显式清除。
@@ -163,12 +163,12 @@ export const useProgressStore = defineStore('progress', () => {
     speedCleared.value.nsb = false
   }
 
-  /** 标记指定页面的测速失败/无合格结果清空状态。 */
+  /** 标记指定页面的一键测速结束全部失败后的清空状态。 */
   function markSpeedFailure(owner: SpeedOwner): void {
     speedCleared.value[owner] = true
   }
 
-  /** 清除指定页面的测速失败提示（恢复、开始新任务、清空结果或手动关闭）。 */
+  /** 清除指定页面的测速结束清空提示（恢复、开始新任务、清空结果或手动关闭）。 */
   function clearSpeedFailure(owner: SpeedOwner): void {
     speedCleared.value[owner] = false
   }

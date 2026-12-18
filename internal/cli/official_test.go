@@ -155,6 +155,21 @@ func TestExecuteOfficialSpeedTLSPort(t *testing.T) {
 	}
 }
 
+// TestExecuteOfficialRejectsNonOfficialPort 验证 CLI --port 经配置校验限制为 13 个官方端口。
+func TestExecuteOfficialRejectsNonOfficialPort(t *testing.T) {
+	a, _, _ := newTestApp()
+	cfg := fakeConfig()
+	installOfficialSeams(t, a, &cfg)
+	err := a.runContext(context.Background(), []string{
+		"official",
+		"--config", filepath.Join(t.TempDir(), "c.json"),
+		"--port", "8444",
+	}, "test")
+	if err == nil || !strings.Contains(err.Error(), "official.port 仅支持") {
+		t.Fatalf("非官方端口应被配置校验拒绝，实际: %v", err)
+	}
+}
+
 // TestExecuteOfficialNoResult 验证无命中返回错误且不进入详细测试。
 func TestExecuteOfficialNoResult(t *testing.T) {
 	a, _, _ := newTestApp()

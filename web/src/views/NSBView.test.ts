@@ -593,7 +593,7 @@ describe('NSBView', () => {
     await view.find('[data-path="nsb.speed.url"] select').setValue('custom')
     await view.get('.nsb-results__speed-btn').trigger('click')
     const frame = fake.sent.find((item) => item.type === 'speed/start')
-    expect(frame!.data).toEqual({ ip: '1.1.1.1', port: 8443, mode: 'nsb' })
+    expect(frame!.data).toEqual({ ip: '1.1.1.1', port: 8443, mode: 'nsb', tls: true })
   })
 
   it('批量测速在网址为空时省略 url 字段', async () => {
@@ -606,7 +606,12 @@ describe('NSBView', () => {
     await view.get('.nsb-results__actions .ui-button').trigger('click')
     const frame = fake.sent.find((item) => item.type === 'speed/batch')
     expect(frame).toBeTruthy()
-    expect(frame!.data).toEqual({ targets: [{ ip: '1.1.1.1', port: 443 }], mode: 'nsb' })
+    expect(frame!.data).toEqual({
+      targets: [{ ip: '1.1.1.1', port: 443 }],
+      mode: 'nsb',
+      kind: 'all',
+      tls: true,
+    })
     expect('url' in (frame!.data as Record<string, unknown>)).toBe(false)
   })
 
@@ -703,6 +708,95 @@ describe('NSBView', () => {
     task.applyProgress(snapshot({ mode: 'official', running: true }))
     await flushPromises()
     expect(view.text()).toContain('其他任务运行中')
+  })
+
+  it('进行中测速进度与结束规则同源：合法 section 优先、缺失回退 speedOwner、null 归官方', async () => {
+    const { view } = mountPage()
+    const task = useTaskStore()
+    const results = useResultsStore()
+    const progress = useProgressStore()
+    await flushPromises()
+
+    // speedOwner=null 但快照 section=nsb：归非标展示并记录。
+    expect(results.speedOwner).toBeNull()
+    task.applyProgress(
+      snapshot({
+        mode: 'speed',
+        running: true,
+        phase: '测速中',
+        percent: 20,
+        params: { section: 'nsb', kind: 'all' },
+      }),
+    )
+    await flushPromises()
+    expect(view.get('[role="progressbar"]').attributes('aria-label')).toBe('非标测速进度')
+    expect(progress.nsbSpeed?.percent).toBe(20)
+
+    // 快照 section=nsb 与 speedOwner=official 冲突时以 section 为准，归非标。
+    results.setSpeedOwner('official')
+    task.applyProgress(
+      snapshot({
+        mode: 'speed',
+        running: true,
+        phase: '测速中',
+        percent: 35,
+        params: { section: 'nsb', kind: 'all' },
+      }),
+    )
+    await flushPromises()
+    expect(view.get('[role="progressbar"]').attributes('aria-label')).toBe('非标测速进度')
+    expect(progress.nsbSpeed?.percent).toBe(35)
+
+    // 非法 section 且 speedOwner=nsb：回退非标并记录。
+    results.setSpeedOwner('nsb')
+    task.applyProgress(
+      snapshot({
+        mode: 'speed',
+        running: true,
+        phase: '测速中',
+        percent: 45,
+        params: { section: 'invalid', kind: 'all' },
+      }),
+    )
+    await flushPromises()
+    expect(view.get('[role="progressbar"]').attributes('aria-label')).toBe('非标测速进度')
+    expect(progress.nsbSpeed?.percent).toBe(45)
+
+    // 缺失 section 且 speedOwner=official：回退官方，非标不展示/不记录。
+    results.setSpeedOwner('official')
+    task.applyProgress(
+      snapshot({ mode: 'speed', running: true, phase: '测速中', percent: 55 }),
+    )
+    await flushPromises()
+    expect(view.find('[role="progressbar"]').exists()).toBe(false)
+    expect(view.text()).toContain('其他任务运行中')
+    expect(progress.nsbSpeed?.percent).toBe(45)
+
+    // speedOwner=null 且缺失 section：默认官方，非标不展示且不误记录。
+    results.setSpeedOwner(null)
+    task.applyProgress(
+      snapshot({ mode: 'speed', running: true, phase: '测速中', percent: 65 }),
+    )
+    await flushPromises()
+    expect(view.find('[role="progressbar"]').exists()).toBe(false)
+    expect(view.text()).toContain('其他任务运行中')
+    expect(progress.nsbSpeed?.percent).toBe(45)
+
+    // 快照 section=official 覆盖 speedOwner=nsb：非标不展示也不记录。
+    results.setSpeedOwner('nsb')
+    task.applyProgress(
+      snapshot({
+        mode: 'speed',
+        running: true,
+        phase: '测速中',
+        percent: 75,
+        params: { section: 'official', kind: 'all' },
+      }),
+    )
+    await flushPromises()
+    expect(view.find('[role="progressbar"]').exists()).toBe(false)
+    expect(view.text()).toContain('其他任务运行中')
+    expect(progress.nsbSpeed?.percent).toBe(45)
   })
 
   it('已编辑后 config 到达不覆盖；载入当前设置强制同步；恢复默认后不被覆盖', async () => {
@@ -1266,7 +1360,7 @@ describe('NSBView', () => {
     expect(view.findAll('.nsb-results tbody tr')[0].classes()).toContain('row-unqualified')
   })
 
-  it('非标测速失败时清空非标结果/测速/复验残留，保留官方结果与 CSV 元数据并展示提示条', async () => {
+  it('非标一键测速全部失败后清空非标结果/测速/复验残留，保留官方结果与 CSV 元数据并展示提示条', async () => {
     const { view } = mountPage()
     const task = useTaskStore()
     const results = useResultsStore()
@@ -1315,9 +1409,12 @@ describe('NSBView', () => {
       snapshot: snapshot({
         mode: 'speed',
         label: '测速',
-        phase: '测速失败',
+        phase: '测速完成',
         running: false,
-        speedQualified: 4,
+        speedTotal: 2,
+        speedSuccess: 0,
+        speedFailed: 2,
+        params: { kind: 'all' },
         startedAt: 'nsb-fail',
       }),
     })
@@ -1353,7 +1450,7 @@ describe('NSBView', () => {
     expect(view.find('.nsb__speed-notice').exists()).toBe(false)
   })
 
-  it('关闭测速失败提示条后焦点落到结果区而非 body', async () => {
+  it('关闭测速结束清空提示条后焦点落到结果区而非 body', async () => {
     const { view } = mountPage()
     const task = useTaskStore()
     const results = useResultsStore()
@@ -1366,9 +1463,12 @@ describe('NSBView', () => {
       outcome: 'complete',
       snapshot: snapshot({
         mode: 'speed',
-        phase: '测速失败',
+        phase: '测速完成',
         running: false,
-        speedQualified: 0,
+        speedTotal: 1,
+        speedSuccess: 0,
+        speedFailed: 1,
+        params: { kind: 'all' },
         startedAt: 'nsb-focus',
       }),
     })
@@ -1388,7 +1488,7 @@ describe('NSBView', () => {
     expect(region.getAttribute('aria-label')).toBe('非标结果区域')
   })
 
-  it('非标测速合格数为 0 时清空；用户停止不清空也不显示失败提示', async () => {
+  it('一键测速全部失败时清空；用户停止不清空也不显示失败提示', async () => {
     const { view } = mountPage()
     const task = useTaskStore()
     const results = useResultsStore()
@@ -1404,7 +1504,10 @@ describe('NSBView', () => {
         label: '测速',
         phase: '测速完成',
         running: false,
-        speedQualified: 0,
+        speedTotal: 2,
+        speedSuccess: 0,
+        speedFailed: 2,
+        params: { kind: 'all' },
         startedAt: 'nsb-zero',
       }),
     })
@@ -1452,7 +1555,7 @@ describe('NSBView', () => {
     expect(added.some((item) => item.message === SPEED_CLEARED_TOAST_TEXT)).toBe(false)
   })
 
-  it('恢复上次结果清除测速失败提示条', async () => {
+  it('恢复上次结果清除测速结束清空提示条', async () => {
     const { view, fake } = mountPage()
     const task = useTaskStore()
     const results = useResultsStore()
@@ -1476,8 +1579,12 @@ describe('NSBView', () => {
       snapshot: snapshot({
         mode: 'speed',
         label: '测速',
-        phase: '测速失败',
+        phase: '测速完成',
         running: false,
+        speedTotal: 1,
+        speedSuccess: 0,
+        speedFailed: 1,
+        params: { kind: 'all' },
         startedAt: 'nsb-fail-restore',
       }),
     })

@@ -15,33 +15,33 @@ import type {
  */
 export const OFFICIAL_TEST_LABEL = '官方详细测试'
 
-/** 测速失败/无合格结果并清空前端结果后的结果区持久提示文案。 */
+/** 一键测速全部失败并清空前端结果后的结果区持久提示文案。 */
 export const SPEED_CLEARED_BANNER_TEXT =
-  '最近一次测速失败或无合格结果，当前前端结果已清空，可使用“上次结果”恢复'
+  '最近一次一键测速全部失败，当前前端结果已清空，可使用“上次结果”恢复'
 
-/** 测速失败/无合格结果并清空前端结果后的 toast 文案。 */
+/** 一键测速全部失败并清空前端结果后的 toast 文案。 */
 export const SPEED_CLEARED_TOAST_TEXT =
-  '测速失败或无合格结果，已清空前端结果，可使用“上次结果”恢复'
+  '一键测速全部失败，已清空前端结果，可使用“上次结果”恢复'
 
 /** 测速触发连续 429 速率限制时展示的 V1 同款提示文案。 */
 export const SPEED_RATE_LIMITED_TEXT =
   '检测到触发速率限制，请稍后重试或更换网络环境'
 
+/** 测速异常结束（panic 等非 complete）时的固定兜底提示。 */
+export const SPEED_ABNORMAL_FALLBACK_TEXT = '任务异常结束'
+
 /**
- * 构造测速异常结束（panic 等非 complete/stopped）并清空前端结果后的 toast 文案。
+ * 构造测速异常结束（panic 等非 complete）的普通异常 toast 文案。
  *
- * 与失败完成提示一致附带“前端结果已清空、可用上次结果恢复”指引，同时保留
- * 脱敏后的错误原因，避免代理 userinfo 等凭据经由 toast 泄露。无错误文本时使用
- * 固定中性文案。
+ * 仅保留脱敏后的错误原因（避免代理 userinfo 等凭据经由 toast 泄露），不再附带
+ * “结果已清空”指引——异常结束不会清空前端结果。无错误文本时使用固定中性文案。
  *
  * @param error 后端结束负载中的错误文本（可选，可能含敏感 userinfo）。
- * @returns 可直接展示给用户的完整异常提示。
+ * @returns 可直接展示给用户的异常提示。
  */
-export function speedAbnormalClearedToast(error?: string): string {
+export function speedAbnormalToast(error?: string): string {
   const reason = error ? redactProxyUserinfo(error) : ''
-  return reason
-    ? `任务异常：${reason}；前端结果已清空，可使用“上次结果”恢复`
-    : '任务异常结束；前端结果已清空，可使用“上次结果”恢复'
+  return reason ? `任务异常：${reason}` : SPEED_ABNORMAL_FALLBACK_TEXT
 }
 
 /** 恢复基准与真实任务使用不同 `startedAt`，便于新任务清掉旧叠加。 */
@@ -78,27 +78,85 @@ export interface NsbProgressRetention {
 }
 
 /**
- * 判断测速结束事件是否属于失败/异常或无合格结果，需要清空对应前端结果表。
+ * 汇总测速结束与进行中进度展示共用的归属判定输入所需的最小快照形状。
+ *
+ * 仅依赖 `params`（用于读取后端写入的 `section`），便于纯函数在测试与各页面
+ * 组合式函数之间复用，不引入 Pinia store 依赖。
+ */
+export type SpeedOwnerSnapshot = Pick<TaskSnapshot, 'params'>
+
+/**
+ * 解析测速任务归属页面（结束事件与进行中进度展示共用）。
+ *
+ * 归属优先级固定为：快照 `params.section` 为合法值 `'official'`/`'nsb'` 时优先
+ * 采用 → 缺失或非法时回退 `results.speedOwner` → 仍为 `null`/非法时默认
+ * `'official'`。结束后清空结果与进行中展示/记录必须共用本函数，避免跨页面测速
+ * 或 `speedOwner=null` 时两边归属不一致（如进度显示在官方页、结束却清除非标）。
+ *
+ * @param snapshot 任务快照（可空；仅读取 `params.section`）。
+ * @param speedOwner 当前结果 store 记录的测速发起归属（可为 `null`）。
+ * @returns 规范化的归属页面 `'official'` 或 `'nsb'`。
+ */
+export function resolveSpeedOwner(
+  snapshot: SpeedOwnerSnapshot | null | undefined,
+  speedOwner: 'official' | 'nsb' | null | undefined,
+): 'official' | 'nsb' {
+  const section = snapshot?.params?.section
+  if (section === 'official' || section === 'nsb') {
+    return section
+  }
+  return speedOwner === 'nsb' ? 'nsb' : 'official'
+}
+
+/**
+ * 判断测速结束是否需要清空对应前端结果表（仅一键测速全部目标实测失败）。
  *
  * 语义：
- * - `stopped`：用户主动停止，不清空也不显示失败提示；
- * - 其余非 `complete`（如 `panic`）：按异常处理，需要清空；
- * - `complete` 且 `phase='测速失败'`，或完成但 `speedQualified=0`：需要清空。
+ * - 仅 `snapshot.params.kind === 'all'`（一键测速）参与判定；单点/继续/数据中心
+ *   以及缺失 kind 的结束事件一律不清空；
+ * - 必须 `outcome === 'complete'`、非限流、`phase !== '测速失败'`；异常/限流/停止
+ *   与任务级失败均不清空；
+ * - 条件：`speedTotal > 0`、`speedSuccess === 0`、`speedFailed >= speedTotal`；
+ *   任何成功（含未达阈值）或存在未测项均不清空，不再使用 `speedQualified`。
  *
  * @param payload 测速任务结束负载。
- * @returns true 表示应清空对应页面前端结果并展示失败提示。
+ * @returns true 表示应清空对应页面前端结果并展示全失败提示。
  */
-export function speedEndedWithoutUsableResults(payload: TaskEndedPayload): boolean {
-  if (payload.outcome === 'stopped') {
+export function speedAllFailedShouldClear(payload: TaskEndedPayload): boolean {
+  const snapshot = payload.snapshot
+  if (String(snapshot.params?.kind ?? '') !== 'all') {
     return false
   }
   if (payload.outcome !== 'complete') {
-    return true
+    return false
   }
-  if (payload.snapshot.phase === '测速失败') {
-    return true
+  if (payload.rateLimited === true) {
+    return false
   }
-  return Number(payload.snapshot.speedQualified ?? 0) === 0
+  if (snapshot.phase === '测速失败') {
+    return false
+  }
+  const total = Number(snapshot.speedTotal ?? 0)
+  const success = Number(snapshot.speedSuccess ?? 0)
+  const failed = Number(snapshot.speedFailed ?? 0)
+  return total > 0 && success === 0 && failed >= total
+}
+
+/**
+ * 判断测速完成是否应展示错误 toast（含一键全失败与普通全失败，但不必然清空）。
+ *
+ * 条件与清空判定一致但放宽为“已测目标全部失败”：`speedTotal > 0`、
+ * `speedSuccess === 0`、`speedFailed > 0`；由调用方结合清空判定决定是否清空。
+ *
+ * @param payload 测速任务结束负载。
+ * @returns true 表示应展示错误 toast。
+ */
+export function speedEndedAllTestedFailed(payload: TaskEndedPayload): boolean {
+  const snapshot = payload.snapshot
+  const total = Number(snapshot.speedTotal ?? 0)
+  const success = Number(snapshot.speedSuccess ?? 0)
+  const failed = Number(snapshot.speedFailed ?? 0)
+  return total > 0 && success === 0 && failed > 0
 }
 
 /**

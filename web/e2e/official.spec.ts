@@ -130,10 +130,10 @@ test('config/init 回显默认值到官方控件 @1280px', async ({ browser }) =
 
   // 必要项常驻可见，高级设置默认收起。
   await expect(page.locator('[data-path="official.ipType"] select')).toBeVisible()
-  await expect(page.locator('[data-path="official.port"] input')).toBeVisible()
+  await expect(page.locator('[data-path="official.port"] select')).toBeVisible()
   await expect(page.locator('[data-testid="advanced-settings"]')).not.toHaveAttribute('open')
 
-  await expect(page.locator('[data-path="official.port"] input')).toHaveValue('443')
+  await expect(page.locator('[data-path="official.port"] select')).toHaveValue('443')
   await expandAdvanced(page)
   await expect(page.locator('[data-path="official.threads"] input')).toHaveValue('100')
   await expect(page.locator('[data-path="official.delay"] input')).toHaveValue('500')
@@ -148,7 +148,7 @@ test('config/init 回显默认值到官方控件 @1280px', async ({ browser }) =
   await context.close()
 })
 
-test('测速地址可用性：CF 不可用时选项标记并回退内置 @1280px', async ({ browser }) => {
+test('测速地址可用性：CF 不可用时标记选项且自动模式仍可选内置 @1280px', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   const { page, errors } = await openOfficial(context, {
     speedURLStatus: {
@@ -182,7 +182,31 @@ test('测速地址可用性：CF 不可用时选项标记并回退内置 @1280px
   await context.close()
 })
 
-test('非法数值阻止 official/start 并聚焦错误字段，修正后可发送 @1280px', async ({ browser }) => {
+test('后端持久化非法官方端口 1234 时下拉展示兜底标签，开始扫描被阻断并聚焦 @1280px', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const { page, errors } = await openOfficial(context, { officialPort: 1234 })
+
+  const port = page.locator('[data-path="official.port"] select')
+  await expect(port).toHaveValue('1234')
+  await expect(port.locator('option:checked')).toHaveText('不支持的端口 1234')
+  await expect(port.locator('option:checked')).toBeDisabled()
+
+  await page.locator('.official__start').click()
+  // 校验失败不发送 official/start，展示既有错误文案并聚焦端口字段。
+  await expect(page.locator('.official-controls')).toContainText('官方端口仅支持')
+  await expect(port).toHaveAttribute('aria-invalid', 'true')
+  await expect(port).toBeFocused()
+  expect((await readOfficialFlags(page)).sent.some((frame) => frame.type === 'official/start')).toBe(false)
+
+  expect(errors).toEqual([])
+  await context.close()
+})
+
+test('端口仅提供官方 13 端口；非法线程/延迟阻止 official/start 并聚焦错误字段，修正后可发送 @1280px', async ({
+  browser,
+}) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   const { page, errors } = await openOfficial(context)
 
@@ -195,17 +219,15 @@ test('非法数值阻止 official/start 并聚焦错误字段，修正后可发�
       () => document.activeElement?.closest('[data-path]')?.getAttribute('data-path') ?? null,
     )
 
-  const port = page.locator('[data-path="official.port"] input')
-  for (const invalid of ['0', '70000', '0.5']) {
-    await port.fill(invalid)
-    await page.locator('.official__start').click()
-    expect(await startCount()).toBe(0)
-    await expect(port).toHaveAttribute('aria-invalid', 'true')
-  }
-  await expect(page.locator('.official-controls')).toContainText('端口必须为 1–65535 的整数')
-  await expect.poll(focusedPath).toBe('official.port')
+  // 测试端口为下拉选择，只暴露 v1 兼容的 13 个官方端口，不可任意输入。
+  const port = page.locator('[data-path="official.port"] select')
+  await expect(page.locator('[data-path="official.port"] input')).toHaveCount(0)
+  await expect(port.locator('option')).toHaveCount(13)
+  await expect(port.locator('option').first()).toHaveText('443 (HTTPS，默认)')
+  await expect(port.locator('option[value="80"]')).toHaveText('80 (HTTP)')
+  await port.selectOption('8443')
+  await expect(port).toHaveValue('8443')
 
-  await port.fill('8443')
   await expandAdvanced(page)
   await page.locator('[data-path="official.threads"] input').fill('')
   await page.locator('.official__start').click()
@@ -230,7 +252,7 @@ test('开始扫描上报内联覆盖配置，结果排序并显示进度与完�
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   const { page, errors } = await openOfficial(context)
 
-  await page.locator('[data-path="official.port"] input').fill('8443')
+  await page.locator('[data-path="official.port"] select').selectOption('8443')
   await expandAdvanced(page)
   await page.locator('[data-path="official.delay"] input').fill('200')
   await page.locator('.official__start').click()
@@ -406,12 +428,17 @@ test('按数据中心汇总，并可对单个 DC 测试/测速 @1280px', async (
   const batch = (await lastFrame(page, 'speed/batch'))!.data as {
     targets: Array<{ ip: string; port: number }>
     mode?: string
+    kind?: string
+    tls?: boolean
   }
   expect(batch.targets).toEqual([
     { ip: '104.16.1.1', port: 443 },
     { ip: '104.16.1.2', port: 443 },
   ])
   expect(batch.mode).toBe('official')
+  expect(batch.kind).toBe('dc')
+  // 官方测速不逐目标携带 tls，由后端按端口推导。
+  expect(batch.tls).toBeUndefined()
 
   expect(errors).toEqual([])
   await context.close()
@@ -462,9 +489,13 @@ test('DC 下拉只筛选详细测试，扫描表/DC 卡片不受影响且批量�
   const batch = (await lastFrame(page, 'speed/batch'))!.data as {
     targets: Array<{ ip: string; port: number }>
     mode?: string
+    kind?: string
+    tls?: boolean
   }
   expect(batch.targets).toEqual([{ ip: '104.16.2.1', port: 443 }])
   expect(batch.mode).toBe('official')
+  expect(batch.kind).toBe('all')
+  expect(batch.tls).toBeUndefined()
 
   await dcFilter.selectOption('all')
   await expect(testIps).toHaveCount(3)
@@ -685,6 +716,8 @@ test('一键/继续测速上报目标，结果合并进测试表并支持合格�
     targets: Array<{ ip: string; port: number }>
     url?: string
     mode?: string
+    kind?: string
+    tls?: boolean
   }
   expect(batch.targets).toEqual([
     { ip: '104.16.0.1', port: 443 },
@@ -693,6 +726,8 @@ test('一键/继续测速上报目标，结果合并进测试表并支持合格�
   ])
   expect(batch.url).toBe('auto')
   expect(batch.mode).toBe('official')
+  expect(batch.kind).toBe('all')
+  expect(batch.tls).toBeUndefined()
 
   await emitOfficial(page, 'speed/progress', {
     snapshot: taskSnapshot({
@@ -734,9 +769,13 @@ test('一键/继续测速上报目标，结果合并进测试表并支持合格�
   const continued = (await lastFrame(page, 'speed/batch'))!.data as {
     targets: Array<{ ip: string; port: number }>
     mode?: string
+    kind?: string
+    tls?: boolean
   }
   expect(continued.targets).toEqual([{ ip: '104.16.0.3', port: 443 }])
   expect(continued.mode).toBe('official')
+  expect(continued.kind).toBe('continue')
+  expect(continued.tls).toBeUndefined()
 
   // 复位 pending 后再发单行测速。
   await emitOfficial(page, 'speed/complete', {
@@ -1023,7 +1062,7 @@ test('官方页响应式：320/390/560/561/768/1280 × light/dark 无横向溢�
 
     // 必要项常驻，高级设置默认收起；展开后一并审计折叠区布局。
     await expect(page.locator('[data-path="official.ipType"] select')).toBeVisible()
-    await expect(page.locator('[data-path="official.port"] input')).toBeVisible()
+    await expect(page.locator('[data-path="official.port"] select')).toBeVisible()
     await expect(page.locator('[data-testid="advanced-settings"]')).not.toHaveAttribute('open')
     await expandAdvanced(page)
 
@@ -1267,7 +1306,7 @@ test('详细测试数值过滤仅影响展示，扫描表过滤缩小全选范�
   await context.close()
 })
 
-test('测速失败仅清空详细测试并展示提示条，320/1280 明暗主题均不溢出 @1280px', async ({
+test('一键测速全部失败仅清空详细测试并展示提示条，320/1280 明暗主题均不溢出 @1280px', async ({
   browser,
 }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
@@ -1295,8 +1334,12 @@ test('测速失败仅清空详细测试并展示提示条，320/1280 明暗主�
       mode: 'speed',
       running: false,
       percent: 100,
-      phase: '测速失败',
+      phase: '测速完成',
       startedAt: 'official-fail-e2e',
+      params: { kind: 'all' },
+      speedTotal: 1,
+      speedSuccess: 0,
+      speedFailed: 1,
       speedQualified: 0,
     }),
   })
@@ -1304,8 +1347,12 @@ test('测速失败仅清空详细测试并展示提示条，320/1280 明暗主�
   const banner = page.locator('.official__speed-notice')
   await expect(banner).toBeVisible()
   await expect(banner).toHaveAttribute('role', 'status')
-  await expect(banner).toContainText('当前前端结果已清空，可使用“上次结果”恢复')
-  await expect(page.locator('.ui-toast-host')).toContainText('测速失败或无合格结果')
+  await expect(banner).toContainText(
+    '最近一次一键测速全部失败，当前前端结果已清空，可使用“上次结果”恢复',
+  )
+  await expect(page.locator('.ui-toast-host')).toContainText(
+    '一键测速全部失败，已清空前端结果，可使用“上次结果”恢复',
+  )
   // 详细测试表清空，但扫描结果仍保留（保持收起占位）。
   await expect(page.locator('.test-results')).toHaveCount(0)
   await expect(page.locator('.official__scan-collapsed')).toContainText('已收起 1 条扫描结果')
@@ -1433,7 +1480,69 @@ test('扫描基准在详细测试/测速进度中保留并叠加新统计 @1280p
   await context.close()
 })
 
-test('跨路由测速失败/停止：设置页期间全局调度仍执行并去重，返回后清理与焦点一致 @1280px', async ({
+test('外部 section=nsb 一键全失败结束优先于页面归属，仅清空非标结果并挂非标提示条 @1280px', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const { page, errors } = await openOfficial(context)
+
+  // 同时准备官方与非标结果，先确认两个页面各自可见。
+  await emitOfficial(page, 'official/result', scanResult('104.16.0.1', '20ms'))
+  await emitOfficial(page, 'official/test_result', testResult('104.16.0.1', '10ms', '5.00MB/s'))
+  await emitOfficial(page, 'nsb/result', {
+    result: {
+      ip: '104.16.0.2',
+      port: '443',
+      tls: 'true',
+      latency: '10ms',
+      speed: '5.00MB/s',
+    },
+  })
+  await expect(page.locator('.test-results')).toContainText('104.16.0.1')
+  await page.getByRole('link', { name: '非标优选' }).click()
+  await expect(page.locator('.nsb-results .nsb-ip')).toHaveText('104.16.0.2')
+  await page.getByRole('link', { name: '官方优选' }).click()
+  await expect(page.locator('.test-results')).toContainText('104.16.0.1')
+
+  // 官方页发起一键测速使 speedOwner=official；随后注入外部 section=nsb 全失败结束。
+  await page.getByRole('button', { name: '一键测速' }).click()
+  await expect.poll(async () => Boolean((await lastFrame(page, 'speed/batch'))?.data)).toBe(true)
+  await emitOfficial(page, 'speed/complete', {
+    outcome: 'complete',
+    snapshot: taskSnapshot({
+      mode: 'speed',
+      phase: '测速完成',
+      running: false,
+      percent: 100,
+      params: { section: 'nsb', kind: 'all' },
+      speedTotal: 2,
+      speedSuccess: 0,
+      speedFailed: 2,
+      speedQualified: 0,
+      startedAt: 'external-section-nsb-fail',
+    }),
+  })
+
+  // 官方结果与进度提示不受影响。
+  await expect(page.locator('.test-results')).toContainText('104.16.0.1')
+  await expect(page.locator('.official__speed-notice')).toHaveCount(0)
+
+  // 非标页仅清空非标结果并展示持久提示条。
+  await page.getByRole('link', { name: '非标优选' }).click()
+  await expect(page.locator('.nsb__speed-notice')).toBeVisible()
+  await expect(page.locator('.nsb__results .nsb-ip')).toHaveCount(0)
+  await expect(page.locator('.nsb__results')).toContainText('尚无非标结果')
+
+  // 返回官方页仍保留官方结果且无官方提示条。
+  await page.getByRole('link', { name: '官方优选' }).click()
+  await expect(page.locator('.test-results')).toContainText('104.16.0.1')
+  await expect(page.locator('.official__speed-notice')).toHaveCount(0)
+
+  expect(errors).toEqual([])
+  await context.close()
+})
+
+test('跨路由测速结束清空/停止：设置页期间全局调度仍执行并去重，返回后清理与焦点一致 @1280px', async ({
   browser,
 }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
@@ -1449,9 +1558,13 @@ test('跨路由测速失败/停止：设置页期间全局调度仍执行并去�
   await expect(page).toHaveURL(/\/settings$/)
   const failSnapshot = taskSnapshot({
     mode: 'speed',
-    phase: '测速失败',
+    phase: '测速完成',
     running: false,
     percent: 100,
+    params: { kind: 'all' },
+    speedTotal: 1,
+    speedSuccess: 0,
+    speedFailed: 1,
     speedQualified: 0,
     startedAt: 'official-route-fail',
   })
@@ -1468,7 +1581,9 @@ test('跨路由测速失败/停止：设置页期间全局调度仍执行并去�
   // 同一 startedAt|outcome 的 task/ended 重复下发不得重复清空/弹提示。
   await emitOfficial(page, 'task/ended', { outcome: 'complete', snapshot: failSnapshot })
   await expect(
-    page.locator('.ui-toast', { hasText: '测速失败或无合格结果' }),
+    page.locator('.ui-toast', {
+      hasText: '一键测速全部失败，已清空前端结果，可使用“上次结果”恢复',
+    }),
   ).toHaveCount(1)
 
   await page.getByRole('link', { name: '官方优选' }).click()
@@ -1520,9 +1635,7 @@ test('跨路由测速失败/停止：设置页期间全局调度仍执行并去�
   await context.close()
 })
 
-test('测速异常结束保留脱敏错误与清空/恢复指引，仅清空详细测试 @1280px', async ({
-  browser,
-}) => {
+test('测速异常结束仅提示脱敏错误且不清空结果 @1280px', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   const { page, errors } = await openOfficial(context)
 
@@ -1544,16 +1657,14 @@ test('测速异常结束保留脱敏错误与清空/恢复指引，仅清空详�
   })
 
   const panicToast = page.locator('.ui-toast', {
-    hasText:
-      '任务异常：连接 socks5://****@host:1080 失败；前端结果已清空，可使用“上次结果”恢复',
+    hasText: '任务异常：连接 socks5://****@host:1080 失败',
   })
   await expect(panicToast).toHaveCount(1)
   await expect(page.locator('.ui-toast-host')).not.toContainText('secret')
-  await expect(page.locator('.official__speed-notice')).toContainText(
-    '当前前端结果已清空，可使用“上次结果”恢复',
-  )
-  await expect(page.locator('.test-results')).toHaveCount(0)
-  await expect(page.locator('.official__scan-collapsed')).toContainText('已收起 1 条扫描结果')
+  await expect(page.locator('.ui-toast-host')).not.toContainText('前端结果已清空')
+  await expect(page.locator('.official__speed-notice')).toHaveCount(0)
+  await expect(page.locator('.test-results')).toContainText('104.16.0.1')
+  await expect(page.locator('.test-results')).toContainText('5.00MB/s')
 
   expect(errors).toEqual([])
   await context.close()

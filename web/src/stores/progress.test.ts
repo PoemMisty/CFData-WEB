@@ -239,7 +239,7 @@ describe('progress store', () => {
     expect(store.officialTestCount).toBe(4)
   })
 
-  it('测速失败提示按归属页面独立标记与清除', () => {
+  it('测速结束清空提示按归属页面独立标记与清除', () => {
     const store = useProgressStore()
     store.markSpeedFailure('official')
     expect(store.speedCleared).toEqual({ official: true, nsb: false })

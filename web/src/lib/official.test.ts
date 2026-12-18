@@ -7,6 +7,8 @@ import {
   filterTestRows,
   formFromConfig,
   mergeTestAndSpeed,
+  officialPortFallbackLabel,
+  officialPortOptions,
   parseLatencyMs,
   parseSpeedMB,
   qualifiedStatus,
@@ -170,10 +172,23 @@ describe('官方表单映射', () => {
 })
 
 describe('表单校验', () => {
-  it('默认值与合法边界通过', () => {
+  it('默认值与合法端口边界通过', () => {
     expect(validateOfficialForm(DEFAULT_OFFICIAL_FORM).value).not.toBeNull()
-    const edge = { ...DEFAULT_OFFICIAL_FORM, port: 65535, delay: 0, speedMinMB: 0 }
-    expect(validateOfficialForm(edge).value).not.toBeNull()
+    for (const port of [443, 2053, 2083, 2087, 2096, 8443, 80, 8080, 8880, 2052, 2082, 2086, 2095]) {
+      const edge = { ...DEFAULT_OFFICIAL_FORM, port, delay: 0, speedMinMB: 0 }
+      expect(validateOfficialForm(edge).value).not.toBeNull()
+    }
+  })
+
+  it('端口限制为官方 13 端口且与配置校验文案一致', () => {
+    const off = validateOfficialForm({ ...DEFAULT_OFFICIAL_FORM, port: 8444 })
+    expect(off.errors['official.port']).toBe(
+      '官方端口仅支持 443、2053、2083、2087、2096、8443、80、8080、8880、2052、2082、2086、2095，实际为 8444',
+    )
+    const options = officialPortOptions()
+    expect(options).toHaveLength(13)
+    expect(options[0]).toEqual({ value: '443', label: '443 (HTTPS，默认)' })
+    expect(options.find((item) => item.value === '80')?.label).toBe('80 (HTTP)')
   })
 
   it('端口、空并发、负数延迟与小数端口被拒绝并返回点路径', () => {
@@ -448,5 +463,12 @@ describe('表格行 key', () => {
       { ip: '1.1.1.1', port: 443 },
     ])
     expect(rows.map((row) => row.key)).toEqual(['1.1.1.1:443', '1.1.1.1:8443', '1.1.1.1:443#1'])
+  })
+})
+
+describe('官方端口兜底文案', () => {
+  it('非法或历史端口值保留原值并生成可见兜底标签', () => {
+    expect(officialPortFallbackLabel('1234')).toBe('不支持的端口 1234')
+    expect(officialPortFallbackLabel('9443')).toBe('不支持的端口 9443')
   })
 })

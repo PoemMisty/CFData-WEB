@@ -57,7 +57,12 @@ export function useNsbSpeed(options: NSBSpeedOptions): NSBSpeedApi {
       toast.info('该行端口无效，无法测速')
       return
     }
-    const payload: SpeedStartPayload = { ip: row.ip, port, mode: 'nsb' }
+    const payload: SpeedStartPayload = {
+      ip: row.ip,
+      port,
+      mode: 'nsb',
+      tls: options.form.value.tls,
+    }
     const url = speedUrl()
     if (url) {
       payload.url = url
@@ -84,7 +89,12 @@ export function useNsbSpeed(options: NSBSpeedOptions): NSBSpeedApi {
       toast.info(mode === 'continue' ? '没有未测速的结果' : '暂无可测速的结果')
       return
     }
-    const payload: SpeedBatchPayload = { targets, mode: 'nsb' }
+    const payload: SpeedBatchPayload = {
+      targets,
+      mode: 'nsb',
+      kind: mode === 'all' ? 'all' : 'continue',
+      tls: options.form.value.tls,
+    }
     const url = speedUrl()
     if (url) {
       payload.url = url

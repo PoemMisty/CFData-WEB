@@ -206,10 +206,10 @@ func TestMeasureURLParseFailed(t *testing.T) {
 	}
 }
 
-// TestMeasureAutoURL 验证空/auto URL 在入口回退 DefaultURL 并可正常测速。
+// TestMeasureAutoURL 验证空/auto URL 在入口回退内置源 OKLURL 并可正常测速。
 //
-// 固定拨号忽略 URL host，故用本地服务器承接请求；断言服务端收到的 Host 为默认地址
-// 的 host，证明 ResolveURL 生效且拨号固定到被测 ip:port。
+// 固定拨号忽略 URL host，故用本地服务器承接请求；断言服务端收到的 Host 为内置
+// 源的 host，证明 ResolveURL 生效且拨号固定到被测 ip:port。
 func TestMeasureAutoURL(t *testing.T) {
 	for _, raw := range []string{"", "auto", "自动选择"} {
 		t.Run("raw="+raw, func(t *testing.T) {
@@ -220,9 +220,9 @@ func TestMeasureAutoURL(t *testing.T) {
 			}))
 			defer srv.Close()
 			host, port := hostPortFromURL(t, srv.URL)
-			resolved, err := ParseURL(DefaultURL, "http")
+			resolved, err := ParseURL(OKLURL, "http")
 			if err != nil {
-				t.Fatalf("解析 DefaultURL 失败: %v", err)
+				t.Fatalf("解析 OKLURL 失败: %v", err)
 			}
 			m, err := Measure(context.Background(), Options{
 				IP: host, Port: port, URL: raw, EnableTLS: false,

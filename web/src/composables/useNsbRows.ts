@@ -10,6 +10,7 @@ import {
 import {
   buildRetainedNsbProgress,
   mergeNsbProgress,
+  resolveSpeedOwner,
 } from '../lib/progress'
 import { sortNSBResultsByPriorities } from '../lib/resultSort'
 import type { NSBResult, TaskSnapshot } from '../lib/ws/protocol'
@@ -117,7 +118,10 @@ function registerNsbProgressRecording(
       }
       if (snapshot.mode === 'nsb') {
         progress.recordNsbScan(snapshot)
-      } else if (snapshot.mode === 'speed' && results.speedOwner === 'nsb') {
+      } else if (
+        snapshot.mode === 'speed' &&
+        resolveSpeedOwner(snapshot, results.speedOwner) === 'nsb'
+      ) {
         progress.recordNsbSpeed(snapshot)
       } else if (snapshot.mode === 'reallink') {
         progress.recordNsbReallink(snapshot)
@@ -174,8 +178,16 @@ export function useNsbRows(
       nsbRowVisible(row, ipTypeFilter.value, qualifiedFilter.value, minMB.value),
     ),
   )
+  /**
+   * 当前测速任务是否归属非标页。
+   *
+   * 与结束事件共用 `resolveSpeedOwner`（合法 `params.section` 优先 → 回退
+   * `results.speedOwner` → 默认官方），保证进行中进度展示、记录与结束清空归属一致。
+   */
   const speedOwnedByNsb = computed(
-    () => task.current?.mode === 'speed' && results.speedOwner === 'nsb',
+    () =>
+      task.current?.mode === 'speed' &&
+      resolveSpeedOwner(task.current, results.speedOwner) === 'nsb',
   )
   /** 当前是否由非标页展示：nsb 任务、链路复验任务，或归属非标的测速任务。 */
   const ownedByNsb = computed(() =>

@@ -7,7 +7,11 @@ import {
   type OfficialForm,
   type TestFilter,
 } from '../lib/official'
-import { OFFICIAL_TEST_LABEL, mergeOfficialProgress } from '../lib/progress'
+import {
+  OFFICIAL_TEST_LABEL,
+  mergeOfficialProgress,
+  resolveSpeedOwner,
+} from '../lib/progress'
 import { sortTestResultsByPriorities } from '../lib/resultSort'
 import type { ScanResult, TaskSnapshot, TestResult } from '../lib/ws/protocol'
 import { useProgressStore } from '../stores/progress'
@@ -135,7 +139,10 @@ function registerOfficialProgressRecording(
         } else {
           progress.recordOfficialScan(snapshot)
         }
-      } else if (snapshot.mode === 'speed' && results.speedOwner !== 'nsb') {
+      } else if (
+        snapshot.mode === 'speed' &&
+        resolveSpeedOwner(snapshot, results.speedOwner) === 'official'
+      ) {
         progress.recordOfficialSpeed(snapshot)
       }
     },
@@ -214,9 +221,17 @@ export function useOfficialRows(
   )
   /** 地址库精简命中：按到达顺序保留，单独展示、不并入官方扫描/测试。 */
   const compactResults = computed(() => results.compact)
-  /** 当前任务是否在官方页展示：`speed` 任务仅在未归属非标时算官方。 */
+  /**
+   * 当前任务是否归属官方页展示。
+   *
+   * 测速任务与结束事件共用 `resolveSpeedOwner`：优先合法 `params.section`，缺失
+   * 或非法才回退 `results.speedOwner`，仍无则默认为官方；避免进行中展示与结束
+   * 清空归属不一致。
+   */
   const speedIsOfficial = computed(
-    () => task.current?.mode === 'speed' && results.speedOwner !== 'nsb',
+    () =>
+      task.current?.mode === 'speed' &&
+      resolveSpeedOwner(task.current, results.speedOwner) === 'official',
   )
   /**
    * 当前官方页展示的进度快照：用保留的扫描基准与测试/测速叠加统计合成，

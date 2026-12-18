@@ -17,6 +17,13 @@ interface FakeOptions {
   resetSuccess?: boolean
   /** 首个连接即主动下发 config/init（模拟握手后服务端主动恢复状态）。 */
   initOnFirstConnect?: boolean
+  /**
+   * 初始配置中 `nsb.mixed` 的字符数；缺省为空串。
+   *
+   * 传 `8 * 1024 * 1024 + 1` 可在浏览器上下文内构造超限大文本，避免经
+   * Node→浏览器参数序列化传输 8 MiB 字符串。
+   */
+  mixedLength?: number
 }
 
 /**
@@ -82,6 +89,7 @@ async function installFakeBackend(
       nsb: {
         file: '',
         sourceURL: '',
+        mixed: '',
         fallbackPort: 0,
         threads: 100,
         delay: 0,
@@ -146,6 +154,10 @@ async function installFakeBackend(
     const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
     const flags = window as unknown as WindowFlags
     let serverConfig = clone(DEFAULT_CONFIG)
+    if (typeof opts.mixedLength === 'number') {
+      // 在浏览器内构造超限文本，避免大字符串跨进程序列化。
+      serverConfig.nsb.mixed = 'a'.repeat(opts.mixedLength)
+    }
     let currentSocket: FakeSocket | null = null
     let socketCount = 0
 
@@ -515,22 +527,66 @@ test('配置页加载回显、校验阻止保存、修正后保存成功 @1280px
   const panel = page.locator('#settings-tabs-panel-official')
   await expect(panel).toHaveAttribute('role', 'tabpanel')
   await expect(panel).toHaveAttribute('aria-labelledby', 'settings-tabs-tab-official')
-  await expect(page.locator('[data-path="official.port"] input')).toHaveValue('443')
+  const port = page.locator('[data-path="official.port"] select')
+  await expect(port).toHaveValue('443')
+  // 端口下拉仅提供 v1 兼容的 13 个官方端口。
+  await expect(port.locator('option')).toHaveCount(13)
+  await expect(port.locator('option').first()).toHaveText('443 (HTTPS，默认)')
 
-  // 非法端口：保存被本地校验拦截，不发送 config/save。
-  await page.locator('[data-path="official.port"] input').fill('0')
+  // 后端下发非官方端口时：保留原值并以禁用兜底项展示；保存被本地校验拦截且聚焦该字段。
+  await setServerPort(page, 1234)
+  await forceReconnect(page)
+  await expect(port).toHaveValue('1234')
+  await expect(port.locator('option:checked')).toHaveText('不支持的端口 1234')
+  await expect(port.locator('option:checked')).toBeDisabled()
   await page.locator('.settings__save').click()
   await expect(page.getByRole('alert')).toContainText('需要修正')
+  await expect(page.getByRole('alert')).toContainText('官方端口仅支持')
+  await expect(port).toBeFocused()
   expect((await readFlags(page)).saved).toBe(0)
 
-  // 修正后保存成功，脏标记清除且后端收到 8443。
-  await page.locator('[data-path="official.port"] input').fill('8443')
+  // 选择合法端口后保存成功，脏标记清除且后端收到 8443。
+  await port.selectOption('8443')
   await page.locator('.settings__save').click()
   await expect.poll(async () => (await readFlags(page)).saved).toBe(1)
   const flags = await readFlags(page)
   expect(flags.savedPort).toBe(8443)
   await expect(page.locator('.settings__head-badges')).not.toContainText('未保存')
 
+  expect(errors).toEqual([])
+  await context.close()
+})
+
+test('nsb.mixed 超 8 MiB 阻止保存、切到非标页并聚焦 textarea 展示内联错误 @1280px', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const limit = 8 * 1024 * 1024 + 1
+  const { page, errors } = await setup(context, { mixedLength: limit })
+
+  // 初始停在基础页；超限值应经 config/data 回填并触发保存前本地校验。
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const el = document.querySelector<HTMLTextAreaElement>(
+          '[data-path="nsb.mixed"] textarea',
+        )
+        return el?.value.length ?? 0
+      }),
+    )
+    .toBe(limit)
+  await page.locator('.settings__save').click()
+
+  await expect(page.getByRole('alert')).toContainText('混合输入超过 8 MiB 上限')
+  await expect(page.getByRole('tab', { name: '非标' })).toHaveAttribute('aria-selected', 'true')
+  const textarea = page.locator('[data-path="nsb.mixed"] textarea')
+  await expect(textarea).toHaveAttribute('aria-invalid', 'true')
+  await expect(textarea).toBeFocused()
+  await expect(page.locator('#settings-tabs-panel-nsb')).toContainText('混合输入超过 8 MiB 上限')
+  const alertId = await textarea.getAttribute('aria-describedby')
+  expect(alertId).toBeTruthy()
+  await expect(page.locator(`#${alertId}`)).toHaveText('混合输入超过 8 MiB 上限')
+  expect((await readFlags(page)).saved).toBe(0)
   expect(errors).toEqual([])
   await context.close()
 })
@@ -656,7 +712,7 @@ test('保存失败展示后端消息并保留脏标记 @1280px', async ({ browse
   const { page, errors } = await setup(context, { saveSuccess: false })
 
   await page.getByRole('tab', { name: '官方' }).click()
-  await page.locator('[data-path="official.port"] input').fill('8443')
+  await page.locator('[data-path="official.port"] select').selectOption('8443')
   await page.locator('.settings__save').click()
 
   await expect.poll(async () => (await readFlags(page)).saved).toBe(1)
@@ -735,8 +791,8 @@ test('重连保留未保存编辑并提示，非脏时应用服务端配置 @128
   expect(initialGets).toBe(1)
 
   await page.getByRole('tab', { name: '官方' }).click()
-  const port = page.locator('[data-path="official.port"] input')
-  await port.fill('8443')
+  const port = page.locator('[data-path="official.port"] select')
+  await port.selectOption('8443')
   await expect(page.locator('.settings__head-badges')).toContainText('未保存')
 
   // 服务端默认 443；重连 init 不得覆盖未保存的 8443。
@@ -761,9 +817,9 @@ test('重连保留未保存编辑并提示，非脏时应用服务端配置 @128
   await expect(page.locator('.settings__notice')).toHaveCount(0)
 
   // 非脏状态下重连应应用服务端新值。
-  await setServerPort(page, 9443)
+  await setServerPort(page, 2053)
   await forceReconnect(page)
-  await expect(port).toHaveValue('9443')
+  await expect(port).toHaveValue('2053')
   await expect(page.locator('.settings__head-badges')).not.toContainText('未保存')
   expect((await readFlags(page)).getCount).toBe(initialGets)
 
@@ -780,7 +836,7 @@ test('首连即收到 config/init 时不重复请求 config/get @1280px', async 
   expect((await readFlags(page)).initCount).toBe(1)
   await expect(page.getByLabel('运行模式')).toHaveValue('official')
   await page.getByRole('tab', { name: '官方' }).click()
-  await expect(page.locator('[data-path="official.port"] input')).toHaveValue('443')
+  await expect(page.locator('[data-path="official.port"] select')).toHaveValue('443')
 
   expect(errors).toEqual([])
   await context.close()
@@ -953,7 +1009,7 @@ test('关闭重连提示不改变滚动位置且焦点回到标题 @390px', asyn
   const { page, errors } = await setup(context)
 
   await page.getByRole('tab', { name: '官方' }).click()
-  await page.locator('[data-path="official.port"] input').fill('8443')
+  await page.locator('[data-path="official.port"] select').selectOption('8443')
   await forceReconnect(page)
   await expect(page.locator('.settings__notice')).toContainText('已保留当前编辑')
 

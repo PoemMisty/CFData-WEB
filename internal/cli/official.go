@@ -46,7 +46,7 @@ type officialFlags struct {
 func registerOfficialFlags(fs *flag.FlagSet, f *officialFlags) {
 	fs.IntVar(&f.ipType, "ip-type", 0, "扫描 IP 类型（4 或 6）")
 	fs.IntVar(&f.threads, "threads", 0, "扫描并发数")
-	fs.IntVar(&f.port, "port", 0, "测试端口")
+	fs.IntVar(&f.port, "port", 0, "测试端口（仅支持 "+config.OfficialPortsText()+"）")
 	fs.IntVar(&f.delay, "delay", 0, "延迟阈值（毫秒，0 表示不筛选）")
 	fs.StringVar(&f.dc, "dc", "", "指定数据中心三字码（空表示自动选择）")
 	fs.StringVar(&f.scanMode, "scan-mode", "", "扫描方式 tcping/httping")

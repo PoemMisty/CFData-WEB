@@ -40,15 +40,16 @@ type URLStatus struct {
 type StatusPayload struct {
 	// Ready 表示内置地址是否已完成至少一轮可用性探测。
 	Ready bool `json:"ready"`
-	// URLs 是内置候选与自定义候选的状态列表，顺序为内置在前、自定义在后。
+	// URLs 是内置候选与自定义候选的状态列表，顺序为 CF 官方在前、内置在后，
+	// 自定义项追加在末尾。
 	URLs []URLStatus `json:"urls"`
 }
 
 // Selector 是测速地址可用性探测与自动选源的实例级持有者。
 //
-// 无包级可变状态；Ensure/Prepare/Resolve/Status 可并发调用。两个内置源（CF
-// 官方、speed.okl.abrdns.com）在 Ensure 中并行探测且只探测未测项，未测（未知）在
-// 自动选源中等价于可用。自定义 extras 仅参与 Status 展示（标记未测），不探测、
+// 无包级可变状态；Ensure/Prepare/Resolve/Status 可并发调用。两个内置源（内置
+// speed.okl.abrdns.com、CF 官方）在 Ensure 中并行探测且只探测未测项，未测（未知）
+// 在自动选源中等价于可用。自定义 extras 仅参与 Status 展示（标记未测），不探测、
 // 不参与自动选源。不进行 ISP 探测或移动判定。
 type Selector struct {
 	// clientFor 返回可用性探测所用的 HTTP 客户端；调用方通常注入管理面代理客户端。
@@ -62,7 +63,7 @@ type Selector struct {
 	ready bool
 	// status 记录内置地址的探测结果（url → 是否可用）。
 	status map[string]bool
-	// selected 是当前自动选源结果（默认 CF）。
+	// selected 是当前自动选源结果（默认内置源 OKLURL）。
 	selected string
 }
 
@@ -85,7 +86,7 @@ func NewSelector(clientFor func() *http.Client) *Selector {
 	return &Selector{
 		clientFor: clientFor,
 		status:    make(map[string]bool),
-		selected:  DefaultURL,
+		selected:  OKLURL,
 	}
 }
 
@@ -151,12 +152,12 @@ func (s *Selector) Ensure(ctx context.Context, extras []string) {
 
 // Prepare 执行 Ensure 并按可用性设定自动选源默认值。
 //
-// 规则：CF 优先；CF 已测不可用则取 speed.okl.abrdns.com（若可用或未测）；
-// 两者都不可用时回退 CF。不进行 ISP 探测。extras 仅参与 Status 展示。
-// 返回值为本次选定的默认地址。
+// 规则：内置源（speed.okl.abrdns.com）优先；内置已测不可用则取官方 CF 默认源
+// DefaultURL（若可用或未测）；两者都不可用时回退 DefaultURL。不进行 ISP 探测。
+// extras 仅参与 Status 展示。返回值为本次选定的默认地址。
 func (s *Selector) Prepare(ctx context.Context, extras []string) string {
 	if s == nil {
-		return DefaultURL
+		return OKLURL
 	}
 	s.Ensure(ctx, extras)
 	selected := s.selectAuto()
@@ -169,7 +170,7 @@ func (s *Selector) Prepare(ctx context.Context, extras []string) string {
 // Resolve 把用户输入的测速地址解析为实际使用地址。
 //
 // 非 auto/空值原样返回（去首尾空白），不做可用性探测或改写；auto/空值返回当前
-// 自动选源结果，未 Prepare 过时为 CF。extras 仅保留签名一致性，不参与。
+// 自动选源结果，未 Prepare 过时为内置源 OKLURL。extras 仅保留签名一致性，不参与。
 func (s *Selector) Resolve(raw string, extras []string) string {
 	value := strings.TrimSpace(raw)
 	if !IsAutoURL(value) {
@@ -179,16 +180,16 @@ func (s *Selector) Resolve(raw string, extras []string) string {
 	return s.Selected()
 }
 
-// Selected 返回当前自动选源地址；未设置或 Selector 为 nil 时回退 CF。
+// Selected 返回当前自动选源地址；未设置或 Selector 为 nil 时回退内置源 OKLURL。
 func (s *Selector) Selected() string {
 	if s == nil {
-		return DefaultURL
+		return OKLURL
 	}
 	s.mu.RLock()
 	value := s.selected
 	s.mu.RUnlock()
 	if strings.TrimSpace(value) == "" {
-		return DefaultURL
+		return OKLURL
 	}
 	return value
 }
@@ -249,13 +250,15 @@ func (s *Selector) probe(ctx context.Context, rawURL string) bool {
 	return len(body) > 0
 }
 
-// selectAuto 按可用性计算自动选源（CF 优先，回退 speed.okl.abrdns.com）。
+// selectAuto 按可用性计算自动选源（内置源 OKLURL 优先，不可用回退官方默认源）。
+//
+// 未测项视为可用；两者均已测不可用时仍回退官方 DefaultURL，保持稳定默认。
 func (s *Selector) selectAuto() string {
-	if s.availableOrUnknown(DefaultURL) {
-		return DefaultURL
-	}
 	if s.availableOrUnknown(OKLURL) {
 		return OKLURL
+	}
+	if s.availableOrUnknown(DefaultURL) {
+		return DefaultURL
 	}
 	return DefaultURL
 }

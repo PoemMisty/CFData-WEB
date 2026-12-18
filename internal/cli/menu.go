@@ -772,13 +772,35 @@ func officialSpecificFields() []fieldDef {
 			set:  setOfficialIPType,
 		},
 		intField("扫描并发", func(c *config.File) *int { return &c.Official.Threads }, 1, -1),
-		intField("测试端口", func(c *config.File) *int { return &c.Official.Port }, 1, 65535),
+		officialPortField(),
 		intField("延迟阈值(ms)", func(c *config.File) *int { return &c.Official.Delay }, 0, -1),
 		stringField("指定 DC", func(c *config.File) *string { return &c.Official.DC }),
 		redactedStringField("官方测速 URL", func(c *config.File) *string { return &c.Official.Speed.URL }),
 		intField("官方测速并发", func(c *config.File) *int { return &c.Official.Speed.Threads }, 0, -1),
 		floatField("官方测速下限(MB/s)", func(c *config.File) *float64 { return &c.Official.Speed.MinMB }, 0),
 		intField("官方测速上限", func(c *config.File) *int { return &c.Official.Speed.Limit }, 0, -1),
+	}
+}
+
+// officialPortField 返回官方测试端口字段，仅允许 v1 的 13 个官方端口。
+//
+// 复用 fieldDef 的“读取新值 + 校验写回”机制：get 展示当前端口，set 拒绝集合
+// 外的取值并给出允许端口列表；与 config.Validate 保持同一来源，避免两处漂移。
+func officialPortField() fieldDef {
+	return fieldDef{
+		name: fmt.Sprintf("测试端口（%s）", config.OfficialPortsText()),
+		get:  func(c config.File) string { return strconv.Itoa(c.Official.Port) },
+		set: func(c *config.File, v string) error {
+			n, err := strconv.Atoi(strings.TrimSpace(v))
+			if err != nil {
+				return errors.New("请输入整数")
+			}
+			if !config.IsOfficialPort(n) {
+				return fmt.Errorf("仅支持 %s", config.OfficialPortsText())
+			}
+			c.Official.Port = n
+			return nil
+		},
 	}
 }
 

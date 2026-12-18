@@ -138,7 +138,7 @@ func TestStoreSaveValidationFailureKeepsMemory(t *testing.T) {
 	}
 
 	invalid := initial
-	invalid.Official.Port = 0 // Validate 要求 1-65535
+	invalid.Official.Port = 0 // Validate 要求 13 个官方端口之一
 	if err := store.Save(invalid); err == nil {
 		t.Fatal("非法配置应保存失败")
 	}

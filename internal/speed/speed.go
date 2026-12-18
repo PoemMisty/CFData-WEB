@@ -121,7 +121,7 @@ type Options struct {
 	IP string
 	// Port 是被测目标端口，取值 1..65535。
 	Port int
-	// URL 是测速地址；可传 auto/空（入口会经 ResolveURL 回退到 DefaultURL），其余
+	// URL 是测速地址；可传 auto/空（入口会经 ResolveURL 回退到内置源 OKLURL），其余
 	// 原样解析。Measure 自身不选源；可用性选源由同包 Selector 在调用前完成。
 	URL string
 	// EnableTLS 仅在 URL 无 scheme 时作为 fallback scheme（true=https）；URL 自带
@@ -146,7 +146,7 @@ type Options struct {
 //
 // 返回值约定：
 //   - IP 为空或端口越界返回非 nil error（参数非法）；
-//   - URL 先经 ResolveURL（空/auto/自动选择→DefaultURL）再解析；解析失败返回
+//   - URL 先经 ResolveURL（空/auto/自动选择→OKLURL）再解析；解析失败返回
 //     Measurement（Failure.Reason=url_parse_failed）与 nil error；
 //   - 其余网络/协议/读取失败写入 Measurement.Failure，error 为 nil；
 //   - ctx 取消返回 Measurement{Failure: canceled} 与 ctx.Err()。

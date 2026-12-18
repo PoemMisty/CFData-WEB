@@ -415,6 +415,8 @@ export interface SpeedStartPayload {
   url?: string
   /** 配置分节选择：official（缺省）或 nsb。 */
   mode?: 'official' | 'nsb'
+  /** 可选 TLS 覆盖（仅 nsb 生效；未传达时回退配置）。 */
+  tls?: boolean
 }
 
 /** speed/batch 上行负载。 */
@@ -423,6 +425,10 @@ export interface SpeedBatchPayload {
   url?: string
   /** 配置分节选择：official（缺省）或 nsb。 */
   mode?: 'official' | 'nsb'
+  /** 测速类型：all（一键）、continue（继续）、dc（单数据中心）。 */
+  kind?: 'all' | 'continue' | 'dc'
+  /** 可选 TLS 覆盖（仅 nsb 生效；未传达时回退配置）。 */
+  tls?: boolean
 }
 
 /** remote/result 下行负载。 */

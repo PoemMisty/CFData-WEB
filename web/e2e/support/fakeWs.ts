@@ -40,6 +40,12 @@ export interface OfficialBackendOptions {
     urls: Array<{ url: string; label: string; available: boolean; tested: boolean }>
   }
   /**
+   * 模拟后端持久化的官方测试端口；缺省 443。
+   *
+   * 传 1234 等非法值可验证前端下拉兜底展示及启动阻断（不静默改写原值）。
+   */
+  officialPort?: number
+  /**
    * `system/version_check` 的响应负载；省略时不回复该请求（保持既有静默失败行为）。
    * 用于覆盖 Header 更新提醒存在时的布局与焦点。
    */
@@ -118,6 +124,9 @@ export async function installOfficialBackend(
         edgeTunnel: { enabled: false, host: '', password: '', mode: 'overwrite' },
       },
       network: { dns: '223.5.5.5,8.8.8.8', dnsForced: false, proxy: '' },
+    }
+    if (opts.officialPort !== undefined) {
+      DEFAULT_CONFIG.official.port = opts.officialPort
     }
 
     type Frame = { v: number; type: string; id?: string; data?: unknown }

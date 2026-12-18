@@ -68,7 +68,7 @@ func SpeedURLStatusSender(
 		// 阶段二：异步探测后重发 ready 快照，不阻塞读循环。
 		go func() {
 			// 探测脱离连接生命周期，断连后仍完成；Resolve 的自动选源依赖 Prepare
-			// 写入的 selected，否则 speed/start|batch 的 auto 会恒为 CF。
+			// 写入的 selected，未 Prepare（或探测未完成）时 auto 默认回退 OKL。
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Context()), speedURLProbeTimeout)
 			defer cancel()
 			selector.Prepare(ctx, extras)

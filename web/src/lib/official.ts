@@ -8,6 +8,55 @@
 import type { ConfigFile, ScanResult, SpeedConfig, TestResult } from './ws/protocol'
 import { roundHalfEven } from './export'
 
+/**
+ * 官方测试端口集合（v1 兼容的 13 个端口）。
+ *
+ * 镜像 `internal/config/official_ports.go` 的单一来源：HTTPS 在前、HTTP 在后；
+ * 仅约束官方配置/选择/扫描/详情测试入口，不用于过滤历史结果表格的测速目标。
+ */
+export const OFFICIAL_HTTPS_PORTS: readonly number[] = [443, 2053, 2083, 2087, 2096, 8443]
+/** 官方允许的 HTTP 端口。 */
+export const OFFICIAL_HTTP_PORTS: readonly number[] = [80, 8080, 8880, 2052, 2082, 2086, 2095]
+/** 全部官方允许端口（HTTPS 在前、HTTP 在后）。 */
+export const OFFICIAL_PORTS: readonly number[] = [...OFFICIAL_HTTPS_PORTS, ...OFFICIAL_HTTP_PORTS]
+
+/** 判断端口是否属于官方允许的 13 个端口。 */
+export function isOfficialPort(port: number): boolean {
+  return Number.isInteger(port) && OFFICIAL_PORTS.includes(port)
+}
+
+/** 官方端口非法时的统一文案（与配置校验共用）。 */
+export function officialPortError(port: unknown): string {
+  return `官方端口仅支持 ${OFFICIAL_PORTS.join('、')}，实际为 ${String(port)}`
+}
+
+/**
+ * 构造测试端口下拉选项（HTTPS/HTTP 标注与默认值）。
+ *
+ * 选项值与 `official.port` 数值字符串一致；443 标注“默认”，其余标注协议族，
+ * 供官方页与设置页共用，避免两处顺序漂移。
+ */
+export function officialPortOptions(): Array<{ value: string; label: string }> {
+  const toOption = (port: number, scheme: string) => ({
+    value: String(port),
+    label: port === 443 ? `${port} (${scheme}，默认)` : `${port} (${scheme})`,
+  })
+  return [
+    ...OFFICIAL_HTTPS_PORTS.map((port) => toOption(port, 'HTTPS')),
+    ...OFFICIAL_HTTP_PORTS.map((port) => toOption(port, 'HTTP')),
+  ]
+}
+
+/**
+ * 官方端口不匹配下拉选项时的兜底展示文案。
+ *
+ * 用于官方页/设置页 `UiSelect` 的 `fallbackLabel`：保留后端持久化的非法或历史
+ * 端口原值，同时让用户看到“不支持的端口 1234”而非空白或首项。
+ */
+export function officialPortFallbackLabel(value: string): string {
+  return `不支持的端口 ${value}`
+}
+
 /** 官方页内联参数表单；数值字段允许 null 以区分“空”与 0。 */
 export interface OfficialForm {
   ipType: number | null
@@ -153,8 +202,8 @@ export function validateOfficialForm(form: OfficialForm): OfficialValidation {
   if (!isInteger(form.threads) || form.threads <= 0) {
     errors['official.threads'] = '扫描并发必须为正整数'
   }
-  if (!isInteger(form.port) || form.port < 1 || form.port > 65535) {
-    errors['official.port'] = '端口必须为 1–65535 的整数'
+  if (!isInteger(form.port) || !isOfficialPort(form.port)) {
+    errors['official.port'] = officialPortError(form.port)
   }
   if (!isInteger(form.delay) || form.delay < 0) {
     errors['official.delay'] = '延迟阈值必须为非负整数'

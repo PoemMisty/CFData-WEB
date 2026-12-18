@@ -12,7 +12,7 @@ import type { SpeedURLStatusPayload } from './ws/protocol'
 export const SPEED_URL_AUTO = 'auto'
 /** CF 官方测速地址。 */
 export const SPEED_URL_CF = 'speed.cloudflare.com/__down?bytes=99999999'
-/** 内置备用测速源（speed.okl.abrdns.com）。 */
+/** 内置默认/优先自动测速源（speed.okl.abrdns.com；不可用时回退 CF）。 */
 export const SPEED_URL_BUILTIN = 'speed.okl.abrdns.com'
 
 /** 测速地址预设。 */

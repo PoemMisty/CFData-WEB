@@ -8,6 +8,7 @@ import { useConfigStore } from '../stores/config'
 import { useConnectionStore } from '../stores/connection'
 import { useToastStore } from '../stores/toast'
 import type { WsClient } from '../lib/ws/client'
+import { NSB_UPLOAD_MAX_BYTES } from '../lib/nsbFile'
 import type { ConfigFile } from '../lib/ws/protocol'
 
 /** 与后端默认值一致的完整配置。 */
@@ -181,12 +182,12 @@ describe('SettingsView', { timeout: 20000 }, () => {
     await wrapper.findAll('.ui-tabs__tab').find((tab) => tab.text() === '官方')!.trigger('click')
     await flushPromises()
 
-    const port = wrapper.find('[data-path="official.port"] input').element as HTMLInputElement
+    const port = wrapper.find('[data-path="official.port"] select').element as HTMLSelectElement
     expect(port.value).toBe('443')
     wrapper.unmount()
   })
 
-  it('非法端口阻止保存并显示页面级错误', async () => {
+  it('非法端口阻止保存、切到官方页并聚焦首个无效字段，同时展示页面级错误', async () => {
     const { wrapper, configStore, request } = await mountLoaded()
     configStore.updatePath('official.port', 0)
 
@@ -197,6 +198,46 @@ describe('SettingsView', { timeout: 20000 }, () => {
     const alert = wrapper.find('[role="alert"]')
     expect(alert.exists()).toBe(true)
     expect(alert.text()).toContain('需要修正')
+    const active = document.activeElement as HTMLElement | null
+    expect(active?.tagName).toBe('SELECT')
+    expect(active?.closest('[data-path]')?.getAttribute('data-path')).toBe('official.port')
+    wrapper.unmount()
+  })
+
+  it('nsb.mixed 超 8 MiB 阻止保存、切到非标页并聚焦 textarea 展示内联错误', async () => {
+    const { wrapper, configStore, request } = await mountLoaded()
+    configStore.updatePath('nsb.mixed', 'a'.repeat(NSB_UPLOAD_MAX_BYTES + 1))
+
+    await wrapper.get('.settings__save').trigger('click')
+    await flushPromises()
+
+    expect(request).not.toHaveBeenCalledWith('config/save', expect.anything())
+    const alert = wrapper.find('[role="alert"]')
+    expect(alert.exists()).toBe(true)
+    expect(alert.text()).toContain('混合输入超过 8 MiB 上限')
+    const nsbTab = wrapper
+      .findAll('.ui-tabs__tab')
+      .find((tab) => tab.text() === '非标')
+    expect(nsbTab?.attributes('aria-selected')).toBe('true')
+    const field = wrapper.get('[data-path="nsb.mixed"]')
+    const textarea = field.get('textarea')
+    expect(textarea.attributes('aria-invalid')).toBe('true')
+    expect(field.text()).toContain('混合输入超过 8 MiB 上限')
+    expect(document.activeElement).toBe(textarea.element)
+    wrapper.unmount()
+  })
+
+  it('不支持的端口值保留并展示禁用兜底选项，不静默变成首项', async () => {
+    const { wrapper, configStore } = await mountLoaded()
+    configStore.updatePath('official.port', 1234)
+    await wrapper.findAll('.ui-tabs__tab').find((tab) => tab.text() === '官方')!.trigger('click')
+    await flushPromises()
+
+    const select = wrapper.find('[data-path="official.port"] select').element as HTMLSelectElement
+    expect(select.value).toBe('1234')
+    const selected = select.options[select.selectedIndex]
+    expect(selected?.text).toBe('不支持的端口 1234')
+    expect(selected?.disabled).toBe(true)
     wrapper.unmount()
   })
 

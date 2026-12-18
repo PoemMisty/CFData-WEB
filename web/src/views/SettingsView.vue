@@ -114,7 +114,29 @@ function dismissError(): void {
   heading.value?.focus({ preventScroll: true })
 }
 
-/** 保存前校验；有错则切到首个错误 tab，否则提交。 */
+/**
+ * 聚焦当前激活 tab 中指定错误键对应的字段。
+ *
+ * 优先按 `data-path` 查找原生输入/下拉/文本域/按钮；基础设置等未挂 `data-path`
+ * 的字段回退到当前面板首个 `aria-invalid="true"` 控件，确保校验失败后焦点不留在
+ * 保存按钮或隐藏面板。
+ *
+ * @param key 首个校验错误键（点路径）。
+ * @param tab 已切换到并包含该字段的 tab 值。
+ */
+function focusErrorField(key: string, tab: string): void {
+  const panel = document.getElementById(`${TAB_ID_PREFIX}-panel-${tab}`)
+  if (!panel) {
+    return
+  }
+  const field = panel.querySelector<HTMLElement>(`[data-path="${key}"]`)
+  const target =
+    field?.querySelector<HTMLElement>('input, select, textarea, button') ??
+    panel.querySelector<HTMLElement>('[aria-invalid="true"]')
+  target?.focus()
+}
+
+/** 保存前校验；有错则切到首个错误 tab 并在渲染后聚焦首个无效字段，否则提交。 */
 async function saveConfig(): Promise<void> {
   const current = config.config
   if (!current) {
@@ -123,7 +145,11 @@ async function saveConfig(): Promise<void> {
   const result = validateConfig(current)
   errors.value = result.errors
   if (result.firstErrorKey) {
-    activeTab.value = tabForError(result.firstErrorKey)
+    const tab = tabForError(result.firstErrorKey)
+    activeTab.value = tab
+    // 等 tab 面板经 v-show 显示且字段错误状态渲染后再聚焦，避免焦点落在隐藏控件。
+    await nextTick()
+    focusErrorField(result.firstErrorKey, tab)
     return
   }
   const ok = await config.save()

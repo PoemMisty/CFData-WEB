@@ -426,7 +426,7 @@ export const useResultsStore = defineStore('results', () => {
   /**
    * 仅清空指定页面结果表的行数据，不改变 CSV 元数据与扫描/精简集合。
    *
-   * 用于测速失败/无合格结果时的前端清空（后端最近结果与 CSV 保留）：
+   * 用于一键测速全部目标实测失败时的前端清空（后端最近结果与 CSV 保留）：
    * - 官方：清空 `officialTest` 与 `officialSpeed`，保留 `officialScan`、`compact`、
    *   排序优先级、扫描/测试模式记录以及最近 CSV 元数据；
    * - 非标：清空 `nsb`、`nsbSpeed` 与 `reallink` 残留，保留官方集合、排序优先级

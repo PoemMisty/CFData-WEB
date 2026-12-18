@@ -126,7 +126,7 @@ func TestRunBatchCancel(t *testing.T) {
 	}
 }
 
-// TestRunBatchAutoURL 验证 RunBatch 入口把 auto/空 URL 解析为 DefaultURL 后下传。
+// TestRunBatchAutoURL 验证 RunBatch 入口把 auto/空 URL 解析为内置源 OKLURL 后下传。
 func TestRunBatchAutoURL(t *testing.T) {
 	for _, raw := range []string{"", "auto", "自动选择"} {
 		t.Run("raw="+raw, func(t *testing.T) {
@@ -151,10 +151,43 @@ func TestRunBatchAutoURL(t *testing.T) {
 			mu.Lock()
 			got := seen[0]
 			mu.Unlock()
-			if got != DefaultURL {
-				t.Fatalf("下传 URL = %q, want %q", got, DefaultURL)
+			if got != OKLURL {
+				t.Fatalf("下传 URL = %q, want %q", got, OKLURL)
 			}
 		})
+	}
+}
+
+// TestRunBatchItemTLSOverride 验证逐目标 TLS 覆盖优先于 BatchOptions.EnableTLS。
+func TestRunBatchItemTLSOverride(t *testing.T) {
+	yes, no := true, false
+	items := []Item{
+		{IP: "1", Port: 443, TLS: &yes},
+		{IP: "2", Port: 80, TLS: &no},
+		{IP: "3", Port: 443},
+	}
+	got := make([]bool, len(items))
+	var mu sync.Mutex
+	fake := func(_ context.Context, opts Options) (Measurement, error) {
+		mu.Lock()
+		for i, item := range items {
+			if item.IP == opts.IP {
+				got[i] = opts.EnableTLS
+			}
+		}
+		mu.Unlock()
+		return Measurement{MBps: 9, Text: "9.00MB/s"}, nil
+	}
+	if _, err := RunBatch(context.Background(), BatchOptions{
+		Items: items, URL: "x", Limit: 10, Threads: 1, MinMB: 1, EnableTLS: true, measure: fake,
+	}); err != nil {
+		t.Fatalf("RunBatch 失败: %v", err)
+	}
+	want := []bool{true, false, true}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("目标 %d EnableTLS = %t，期望 %t", i, got[i], want[i])
+		}
 	}
 }
 

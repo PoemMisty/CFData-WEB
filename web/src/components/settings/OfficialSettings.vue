@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ConfigFile } from '../../lib/ws/protocol'
 import type { ConfigErrors } from '../../lib/configValidation'
+import { officialPortFallbackLabel, officialPortOptions } from '../../lib/official'
 import UiCard from '../ui/UiCard.vue'
 import UiInput from '../ui/UiInput.vue'
 import UiSelect from '../ui/UiSelect.vue'
@@ -21,6 +22,9 @@ const ipTypeOptions = [
   { label: 'IPv4', value: '4' },
   { label: 'IPv6', value: '6' },
 ]
+
+/** 测试端口下拉选项（官方 13 端口，含 HTTPS/HTTP 与默认标注）。 */
+const portOptions = officialPortOptions()
 
 /** 转发路径更新。 */
 function set(path: string, value: unknown): void {
@@ -50,17 +54,17 @@ function set(path: string, value: unknown): void {
           :error="errors['official.threads']"
           @update:model-value="set('official.threads', $event)"
         />
-        <NumberField
-          :model-value="config.official.port"
-          label="测试端口"
-          hint="TCPing/HTTPing 使用的目标端口（1–65535）。"
-          :min="1"
-          :max="65535"
-          :step="1"
-          path="official.port"
-          :error="errors['official.port']"
-          @update:model-value="set('official.port', $event)"
-        />
+        <div data-path="official.port">
+          <UiSelect
+            :model-value="String(config.official.port)"
+            :options="portOptions"
+            :fallback-label="officialPortFallbackLabel"
+            label="测试端口"
+            hint="仅支持官方 13 个测试端口（443/2053/2083/2087/2096/8443 为 HTTPS，其余为 HTTP）。"
+            :error="errors['official.port']"
+            @update:model-value="set('official.port', Number($event))"
+          />
+        </div>
         <NumberField
           :model-value="config.official.delay"
           label="延迟阈值(ms)"

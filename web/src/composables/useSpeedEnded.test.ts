@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import {
+  SPEED_ABNORMAL_FALLBACK_TEXT,
   SPEED_CLEARED_TOAST_TEXT,
   SPEED_RATE_LIMITED_TEXT,
-  speedAbnormalClearedToast,
+  speedAbnormalToast,
 } from '../lib/progress'
 import type { TaskSnapshot } from '../lib/ws/protocol'
 import { useProgressStore } from '../stores/progress'
@@ -15,7 +16,7 @@ import {
   installSpeedEndedDispatcher,
 } from './useSpeedEnded'
 
-/** 构造测速结束快照夹具。 */
+/** 构造测速结束快照夹具（默认一键测速 kind=all，全部失败）。 */
 function snapshot(overrides: Partial<TaskSnapshot> = {}): TaskSnapshot {
   return {
     label: '测速',
@@ -31,14 +32,15 @@ function snapshot(overrides: Partial<TaskSnapshot> = {}): TaskSnapshot {
     scanSuccess: 0,
     scanFailed: 0,
     speedTotal: 1,
-    speedSuccess: 1,
-    speedFailed: 0,
-    speedQualified: 1,
+    speedSuccess: 0,
+    speedFailed: 1,
+    speedQualified: 0,
     testCount: 0,
     dcCount: 0,
     running: false,
     startedAt: 'speed-1',
     updatedAt: 'u1',
+    params: { kind: 'all' },
     ...overrides,
   }
 }
@@ -98,17 +100,16 @@ describe('handleSpeedLifecycleEnd', () => {
 
     handleSpeedLifecycleEnd('official', {
       outcome: 'stopped',
-      snapshot: snapshot({ phase: '测速失败', speedQualified: 0 }),
+      snapshot: snapshot({ phase: '测速失败', speedTotal: 2, speedFailed: 2 }),
     })
 
     expect(results.officialTest).toHaveLength(1)
-    expect(results.officialSpeed).toHaveLength(0)
     expect(results.nsb).toHaveLength(1)
     expect(progress.speedCleared).toEqual({ official: false, nsb: false })
     expect(toast.items.map((item) => item.message)).toEqual(['任务已停止'])
   })
 
-  it('官方测速阶段失败只清官方结果，保留非标结果并仅发一条失败 toast', () => {
+  it('一键官方测速全部失败只清官方结果，保留非标结果并展示全失败提示与持久条', () => {
     seedResults()
     const results = useResultsStore()
     const progress = useProgressStore()
@@ -116,7 +117,7 @@ describe('handleSpeedLifecycleEnd', () => {
 
     handleSpeedLifecycleEnd('official', {
       outcome: 'complete',
-      snapshot: snapshot({ phase: '测速失败', speedQualified: 5 }),
+      snapshot: snapshot({ speedTotal: 3, speedSuccess: 0, speedFailed: 3 }),
     })
 
     expect(results.officialTest).toEqual([])
@@ -127,11 +128,12 @@ describe('handleSpeedLifecycleEnd', () => {
     expect(results.reallink).toHaveLength(1)
     expect(progress.speedCleared).toEqual({ official: true, nsb: false })
     expect(toast.items).toHaveLength(1)
-    expect(toast.items[0]?.message).toBe(SPEED_CLEARED_TOAST_TEXT)
-    expect(toast.items[0]?.tone).toBe('error')
+    expect(toast.items[0]).toEqual(
+      expect.objectContaining({ tone: 'error', message: SPEED_CLEARED_TOAST_TEXT }),
+    )
   })
 
-  it('非标测速无合格结果只清非标结果/测速/复验残留，保留官方结果', () => {
+  it('一键非标测速全部失败只清非标结果/测速/复验残留，保留官方结果', () => {
     seedResults()
     const results = useResultsStore()
     const progress = useProgressStore()
@@ -139,7 +141,7 @@ describe('handleSpeedLifecycleEnd', () => {
 
     handleSpeedLifecycleEnd('nsb', {
       outcome: 'complete',
-      snapshot: snapshot({ phase: '测速完成', speedQualified: 0 }),
+      snapshot: snapshot({ speedTotal: 2, speedSuccess: 0, speedFailed: 2 }),
     })
 
     expect(results.nsb).toEqual([])
@@ -152,7 +154,38 @@ describe('handleSpeedLifecycleEnd', () => {
     expect(toast.items[0]?.message).toBe(SPEED_CLEARED_TOAST_TEXT)
   })
 
-  it('测速异常结束清空并提示脱敏错误原因与清空/恢复指引，不叠加通用异常/完成提示', () => {
+  it('task 级失败（phase=测速失败）不清空，按快照 message 或兜底展示错误 toast', () => {
+    seedResults()
+    const results = useResultsStore()
+    const progress = useProgressStore()
+    const toast = useToastStore()
+
+    handleSpeedLifecycleEnd('official', {
+      outcome: 'complete',
+      snapshot: snapshot({
+        phase: '测速失败',
+        message: '批量测速失败，请查看服务端日志',
+        speedTotal: 2,
+        speedFailed: 2,
+      }),
+    })
+    expect(results.officialTest).toHaveLength(1)
+    expect(progress.speedCleared.official).toBe(false)
+    expect(toast.items[0]).toEqual(
+      expect.objectContaining({ tone: 'error', message: '批量测速失败，请查看服务端日志' }),
+    )
+
+    handleSpeedLifecycleEnd('nsb', {
+      outcome: 'complete',
+      snapshot: snapshot({ phase: '测速失败', message: '', speedTotal: 1, speedFailed: 1 }),
+    })
+    expect(results.nsb).toHaveLength(1)
+    expect(toast.items[1]).toEqual(
+      expect.objectContaining({ tone: 'error', message: '测速失败' }),
+    )
+  })
+
+  it('测速异常结束不清空结果，仅提示脱敏后的普通异常', () => {
     seedResults()
     const results = useResultsStore()
     const toast = useToastStore()
@@ -160,29 +193,25 @@ describe('handleSpeedLifecycleEnd', () => {
     handleSpeedLifecycleEnd('official', {
       outcome: 'panic',
       error: 'worker crashed',
-      snapshot: snapshot({ running: true, speedQualified: 1 }),
+      snapshot: snapshot({ running: true, speedSuccess: 1, speedFailed: 0 }),
     })
 
-    expect(results.officialTest).toEqual([])
+    expect(results.officialTest).toHaveLength(1)
     expect(toast.items).toHaveLength(1)
     expect(toast.items[0]).toEqual(
-      expect.objectContaining({
-        tone: 'error',
-        message: '任务异常：worker crashed；前端结果已清空，可使用“上次结果”恢复',
-      }),
+      expect.objectContaining({ tone: 'error', message: '任务异常：worker crashed' }),
     )
+    expect(toast.items[0]?.message).not.toContain('前端结果已清空')
   })
 
-  it('测速异常错误文本含代理 userinfo 时先脱敏并保留指引', () => {
-    expect(
-      speedAbnormalClearedToast('连接 socks5://user:p@ss@host:1080 失败'),
-    ).toBe('任务异常：连接 socks5://****@host:1080 失败；前端结果已清空，可使用“上次结果”恢复')
-    expect(speedAbnormalClearedToast('')).toBe(
-      '任务异常结束；前端结果已清空，可使用“上次结果”恢复',
+  it('测速异常错误文本含代理 userinfo 时先脱敏且不附带清空指引', () => {
+    expect(speedAbnormalToast('连接 socks5://user:p@ss@host:1080 失败')).toBe(
+      '任务异常：连接 socks5://****@host:1080 失败',
     )
+    expect(speedAbnormalToast('')).toBe(SPEED_ABNORMAL_FALLBACK_TEXT)
   })
 
-  it('有合格结果的正常完成保持结果并使用页面成功文案', () => {
+  it('有成功的正常完成保留结果并使用页面成功文案', () => {
     seedResults()
     const results = useResultsStore()
     const progress = useProgressStore()
@@ -190,7 +219,7 @@ describe('handleSpeedLifecycleEnd', () => {
 
     handleSpeedLifecycleEnd('official', {
       outcome: 'complete',
-      snapshot: snapshot({ speedQualified: 2 }),
+      snapshot: snapshot({ speedTotal: 2, speedSuccess: 1, speedFailed: 1, speedQualified: 0 }),
     })
     expect(results.officialTest).toHaveLength(1)
     expect(progress.speedCleared.official).toBe(false)
@@ -198,14 +227,41 @@ describe('handleSpeedLifecycleEnd', () => {
 
     handleSpeedLifecycleEnd('nsb', {
       outcome: 'complete',
-      snapshot: snapshot({ speedQualified: 2 }),
+      snapshot: snapshot({ speedTotal: 2, speedSuccess: 1, speedFailed: 1 }),
     })
     expect(results.nsb).toHaveLength(1)
     expect(progress.speedCleared.nsb).toBe(false)
     expect(toast.items[1]?.message).toBe('非标测速完成')
   })
 
-  it('官方测速限流提前停止且有可用结果时保留结果并仅提示 V1 限流文案', () => {
+  it('单点/继续/数据中心测速全部失败时不清空，仅展示错误 toast', () => {
+    for (const kind of ['single', 'continue', 'dc']) {
+      setActivePinia(createPinia())
+      seedResults()
+      const results = useResultsStore()
+      const progress = useProgressStore()
+      const toast = useToastStore()
+
+      handleSpeedLifecycleEnd('official', {
+        outcome: 'complete',
+        snapshot: snapshot({
+          params: { kind },
+          message: '批量测速完成，成功 0 个',
+          speedTotal: 2,
+          speedSuccess: 0,
+          speedFailed: 2,
+        }),
+      })
+
+      expect(results.officialTest).toHaveLength(1)
+      expect(progress.speedCleared.official).toBe(false)
+      expect(toast.items[0]).toEqual(
+        expect.objectContaining({ tone: 'error', message: '批量测速完成，成功 0 个' }),
+      )
+    }
+  })
+
+  it('单点成功未达阈值不清空并提示完成', () => {
     seedResults()
     const results = useResultsStore()
     const progress = useProgressStore()
@@ -213,24 +269,21 @@ describe('handleSpeedLifecycleEnd', () => {
 
     handleSpeedLifecycleEnd('official', {
       outcome: 'complete',
-      rateLimited: true,
       snapshot: snapshot({
-        phase: '测速完成',
-        message: `批量测速完成，成功 1 个；${SPEED_RATE_LIMITED_TEXT}`,
-        speedQualified: 1,
+        params: { kind: 'single' },
+        speedTotal: 1,
+        speedSuccess: 1,
+        speedFailed: 0,
+        speedQualified: 0,
       }),
     })
 
     expect(results.officialTest).toHaveLength(1)
-    expect(results.officialSpeed).toHaveLength(0)
     expect(progress.speedCleared.official).toBe(false)
-    expect(toast.items).toHaveLength(1)
-    expect(toast.items[0]).toEqual(
-      expect.objectContaining({ tone: 'info', message: SPEED_RATE_LIMITED_TEXT }),
-    )
+    expect(toast.items[0]?.message).toBe('官方测速完成')
   })
 
-  it('限流提前停止且无合格结果时仍清空并把限流与清空提示合并为单条错误 toast', () => {
+  it('限流提前停止只展示 V1 限流文案，即使一键测速全部失败也不清空', () => {
     seedResults()
     const results = useResultsStore()
     const progress = useProgressStore()
@@ -240,29 +293,25 @@ describe('handleSpeedLifecycleEnd', () => {
       outcome: 'complete',
       rateLimited: true,
       snapshot: snapshot({
-        phase: '测速完成',
         message: `批量测速完成，成功 0 个；${SPEED_RATE_LIMITED_TEXT}`,
-        speedQualified: 0,
+        speedTotal: 2,
+        speedSuccess: 0,
+        speedFailed: 2,
       }),
     })
 
-    expect(results.nsb).toEqual([])
-    expect(results.nsbSpeed).toEqual([])
-    expect(results.reallink).toEqual([])
-    expect(results.officialTest).toHaveLength(1)
-    expect(progress.speedCleared.nsb).toBe(true)
+    expect(results.nsb).toHaveLength(1)
+    expect(results.nsbSpeed).toHaveLength(1)
+    expect(progress.speedCleared.nsb).toBe(false)
     expect(toast.items).toHaveLength(1)
     expect(toast.items[0]).toEqual(
-      expect.objectContaining({
-        tone: 'error',
-        message: `${SPEED_RATE_LIMITED_TEXT}；${SPEED_CLEARED_TOAST_TEXT}`,
-      }),
+      expect.objectContaining({ tone: 'info', message: SPEED_RATE_LIMITED_TEXT }),
     )
   })
 })
 
 describe('installSpeedEndedDispatcher 全局常驻调度', () => {
-  it('无页面挂载仍按 speedOwner 处理官方/非标测速失败并在重复结束事件下去重', () => {
+  it('无页面挂载仍按 speedOwner 处理一键全失败并在重复结束事件下去重', () => {
     const task = useTaskStore()
     const results = useResultsStore()
     const progress = useProgressStore()
@@ -288,9 +337,10 @@ describe('installSpeedEndedDispatcher 全局常驻调度', () => {
     const payload = {
       outcome: 'complete' as const,
       snapshot: snapshot({
-        phase: '测速失败',
         running: false,
-        speedQualified: 0,
+        speedTotal: 2,
+        speedSuccess: 0,
+        speedFailed: 2,
         startedAt: 'global-fail',
       }),
     }
@@ -307,10 +357,11 @@ describe('installSpeedEndedDispatcher 全局常驻调度', () => {
     task.applyEnded({
       outcome: 'complete',
       snapshot: snapshot({
-        phase: '测速完成',
         running: false,
-        speedQualified: 0,
-        startedAt: 'global-nsb-zero',
+        speedTotal: 1,
+        speedSuccess: 0,
+        speedFailed: 1,
+        startedAt: 'global-nsb-all-failed',
       }),
     })
 
@@ -334,7 +385,8 @@ describe('installSpeedEndedDispatcher 全局常驻调度', () => {
       snapshot: snapshot({
         phase: '测速失败',
         running: false,
-        speedQualified: 0,
+        speedTotal: 2,
+        speedFailed: 2,
         startedAt: 'global-stop',
       }),
     })
@@ -343,6 +395,141 @@ describe('installSpeedEndedDispatcher 全局常驻调度', () => {
     expect(results.nsb).toHaveLength(1)
     expect(progress.speedCleared).toEqual({ official: false, nsb: false })
     expect(toast.items.map((item) => item.message)).toEqual(['任务已停止'])
+    stop()
+  })
+
+  it('speedOwner=null 时按 params.section=nsb 仅清非标结果', () => {
+    const task = useTaskStore()
+    const results = useResultsStore()
+    const progress = useProgressStore()
+    const toast = useToastStore()
+    const stop = installSpeedEndedDispatcher(task)
+    seedResults()
+    expect(results.speedOwner).toBeNull()
+
+    task.applyEnded({
+      outcome: 'complete',
+      snapshot: snapshot({
+        params: { section: 'nsb', kind: 'all' },
+        speedTotal: 2,
+        speedSuccess: 0,
+        speedFailed: 2,
+        startedAt: 'section-nsb',
+      }),
+    })
+
+    expect(results.nsb).toEqual([])
+    expect(results.nsbSpeed).toEqual([])
+    expect(results.reallink).toEqual([])
+    expect(results.officialTest).toHaveLength(1)
+    expect(progress.speedCleared).toEqual({ official: false, nsb: true })
+    expect(toast.items.map((item) => item.message)).toEqual([SPEED_CLEARED_TOAST_TEXT])
+    stop()
+  })
+
+  it('speedOwner=null 时按 params.section=official 仅清官方结果', () => {
+    const task = useTaskStore()
+    const results = useResultsStore()
+    const progress = useProgressStore()
+    const toast = useToastStore()
+    const stop = installSpeedEndedDispatcher(task)
+    seedResults()
+    expect(results.speedOwner).toBeNull()
+
+    task.applyEnded({
+      outcome: 'complete',
+      snapshot: snapshot({
+        params: { section: 'official', kind: 'all' },
+        speedTotal: 2,
+        speedSuccess: 0,
+        speedFailed: 2,
+        startedAt: 'section-official',
+      }),
+    })
+
+    expect(results.officialTest).toEqual([])
+    expect(results.officialSpeed).toEqual([])
+    expect(results.officialScan).toHaveLength(1)
+    expect(results.nsb).toHaveLength(1)
+    expect(progress.speedCleared).toEqual({ official: true, nsb: false })
+    expect(toast.items.map((item) => item.message)).toEqual([SPEED_CLEARED_TOAST_TEXT])
+    stop()
+  })
+
+  it.each([
+    ['缺 params', undefined],
+    ['缺 params.section', { kind: 'all' }],
+    ['非法 params.section', { section: 'invalid', kind: 'all' }],
+  ])('speedOwner=null 且%s 时默认归属官方，仅清官方并挂官方提示', (_label, params) => {
+    const task = useTaskStore()
+    const results = useResultsStore()
+    const progress = useProgressStore()
+    const toast = useToastStore()
+    const stop = installSpeedEndedDispatcher(task)
+    seedResults()
+    expect(results.speedOwner).toBeNull()
+
+    task.applyEnded({
+      outcome: 'complete',
+      snapshot: snapshot({
+        ...(params === undefined ? {} : { params: params as Record<string, unknown> }),
+        speedTotal: 2,
+        speedSuccess: 0,
+        speedFailed: 2,
+        startedAt: 'section-default-official',
+      }),
+    })
+
+    expect(results.officialTest).toEqual([])
+    expect(results.officialSpeed).toEqual([])
+    expect(results.officialScan).toHaveLength(1)
+    // 非标结果与复验残留必须保持不受影响。
+    expect(results.nsb).toHaveLength(1)
+    expect(results.nsbSpeed).toHaveLength(1)
+    expect(results.reallink).toHaveLength(1)
+    expect(progress.speedCleared).toEqual({ official: true, nsb: false })
+    expect(toast.items.map((item) => item.message)).toEqual([SPEED_CLEARED_TOAST_TEXT])
+    stop()
+  })
+
+  it('params.section 优先于当前 speedOwner，非法或缺失 section 才回退', () => {
+    const task = useTaskStore()
+    const results = useResultsStore()
+    const progress = useProgressStore()
+    const toast = useToastStore()
+    const stop = installSpeedEndedDispatcher(task)
+    seedResults()
+    results.setSpeedOwner('official')
+
+    task.applyEnded({
+      outcome: 'complete',
+      snapshot: snapshot({
+        params: { section: 'nsb', kind: 'all' },
+        speedTotal: 1,
+        speedSuccess: 0,
+        speedFailed: 1,
+        startedAt: 'section-priority',
+      }),
+    })
+    expect(results.nsb).toEqual([])
+    expect(results.officialTest).toHaveLength(1)
+    expect(progress.speedCleared).toEqual({ official: false, nsb: true })
+
+    // 非法 section 忽略，回退 speedOwner=official。
+    results.setSpeedOwner('official')
+    task.applyEnded({
+      outcome: 'complete',
+      snapshot: snapshot({
+        params: { section: 'invalid', kind: 'all' },
+        speedTotal: 1,
+        speedSuccess: 0,
+        speedFailed: 1,
+        startedAt: 'section-invalid',
+      }),
+    })
+    expect(results.officialTest).toEqual([])
+    expect(progress.speedCleared).toEqual({ official: true, nsb: true })
+    expect(toast.items.filter((item) => item.message === SPEED_CLEARED_TOAST_TEXT)).toHaveLength(2)
     stop()
   })
 })

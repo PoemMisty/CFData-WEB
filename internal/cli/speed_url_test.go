@@ -43,32 +43,43 @@ func installSpeedProbe(a *app, ok ...string) {
 	}
 }
 
-// TestPrepareSpeedURLAutoPrefersCF 验证 auto 在 CF 可用时选 CF 并打印摘要。
-func TestPrepareSpeedURLAutoPrefersCF(t *testing.T) {
+// TestPrepareSpeedURLAutoPrefersOKL 验证 auto 在内置源与 CF 都可用时优先内置源并打印摘要。
+func TestPrepareSpeedURLAutoPrefersOKL(t *testing.T) {
 	a, out, _ := newTestApp()
 	installSpeedProbe(a, "speed.cloudflare.com", "speed.okl.abrdns.com")
 	cfg := fakeConfig()
 	got := a.prepareSpeedURL(context.Background(), cfg, cfg.NSB.Speed)
-	if got != speed.DefaultURL {
-		t.Fatalf("auto 应选 CF，实际 %q", got)
+	if got != speed.OKLURL {
+		t.Fatalf("auto 应优先内置源，实际 %q", got)
 	}
 	text := out.String()
 	if !strings.Contains(text, "测速地址可用性：") {
 		t.Fatalf("缺少可用性摘要: %q", text)
 	}
-	if !strings.Contains(text, "CF("+speed.DefaultURL+")=可用") {
-		t.Fatalf("摘要缺少 CF 可用标记: %q", text)
+	if !strings.Contains(text, "内置("+speed.OKLURL+")=可用") {
+		t.Fatalf("摘要缺少内置源可用标记: %q", text)
 	}
 }
 
-// TestPrepareSpeedURLFallsBackToBuiltin 验证 CF 不可用时回退内置备用源。
-func TestPrepareSpeedURLFallsBackToBuiltin(t *testing.T) {
+// TestPrepareSpeedURLAutoFallsBackToCF 验证内置源不可用时回退 CF 官方源。
+func TestPrepareSpeedURLAutoFallsBackToCF(t *testing.T) {
 	a, _, _ := newTestApp()
-	installSpeedProbe(a, speed.OKLURL) // 仅备用源可用（OKLURL 含无 scheme 主机名需匹配）
+	installSpeedProbe(a, "speed.cloudflare.com")
 	cfg := fakeConfig()
 	got := a.prepareSpeedURL(context.Background(), cfg, cfg.NSB.Speed)
-	if got != speed.OKLURL {
-		t.Fatalf("CF 不可用应回退内置备用源，实际 %q", got)
+	if got != speed.DefaultURL {
+		t.Fatalf("内置源不可用应回退 CF 官方源，实际 %q", got)
+	}
+}
+
+// TestPrepareSpeedURLAutoAllUnavailable 验证两者都不可用时回退 CF 官方源。
+func TestPrepareSpeedURLAutoAllUnavailable(t *testing.T) {
+	a, _, _ := newTestApp()
+	installSpeedProbe(a)
+	cfg := fakeConfig()
+	got := a.prepareSpeedURL(context.Background(), cfg, cfg.NSB.Speed)
+	if got != speed.DefaultURL {
+		t.Fatalf("全部不可用应回退 CF 官方源，实际 %q", got)
 	}
 }
 

@@ -57,39 +57,48 @@ describe('useOfficialSpeed 动作级代理守卫', () => {
     expect(send).toHaveBeenCalledWith('speed/start', expect.objectContaining({ ip: '1.1.1.1' }))
   })
 
-  it('speedAll 先经 guard 再发送 speed/batch', () => {
+  it('speedAll 先经 guard 再发送 speed/batch（kind=all）', () => {
     const { actions, send, guard } = setup()
     const proceed = deferGuard(guard)
     actions.speedAll()
     expect(guard).toHaveBeenCalledTimes(1)
     expect(send).not.toHaveBeenCalled()
     proceed()
-    expect(send).toHaveBeenCalledWith('speed/batch', expect.objectContaining({ mode: 'official' }))
+    expect(send).toHaveBeenCalledWith(
+      'speed/batch',
+      expect.objectContaining({ mode: 'official', kind: 'all' }),
+    )
   })
 
-  it('speedContinue 先经 guard 再发送 speed/batch', () => {
+  it('speedContinue 先经 guard 再发送 speed/batch（kind=continue）', () => {
     const { actions, send, guard } = setup()
     const proceed = deferGuard(guard)
     actions.speedContinue()
     expect(guard).toHaveBeenCalledTimes(1)
     expect(send).not.toHaveBeenCalled()
     proceed()
-    expect(send).toHaveBeenCalledWith('speed/batch', expect.objectContaining({ mode: 'official' }))
+    expect(send).toHaveBeenCalledWith(
+      'speed/batch',
+      expect.objectContaining({ mode: 'official', kind: 'continue' }),
+    )
   })
 
-  it('speedDC 先经 guard 再发送 speed/batch', () => {
+  it('speedDC 先经 guard 再发送 speed/batch（kind=dc）', () => {
     const { actions, send, guard } = setup()
     const proceed = deferGuard(guard)
     actions.speedDC('HKG')
     expect(guard).toHaveBeenCalledTimes(1)
     expect(send).not.toHaveBeenCalled()
     proceed()
-    expect(send).toHaveBeenCalledWith('speed/batch', expect.objectContaining({ mode: 'official' }))
+    expect(send).toHaveBeenCalledWith(
+      'speed/batch',
+      expect.objectContaining({ mode: 'official', kind: 'dc' }),
+    )
   })
 })
 
 describe('useOfficialSpeed 失败提示复位', () => {
-  it('单行/批量/继续/DC 测速发送成功后清除官方测速失败提示且不影响非标', () => {
+  it('单行/批量/继续/DC 测速发送成功后清除官方测速结束清空提示且不影响非标', () => {
     const { actions, guard, pending } = setup()
     guard.mockImplementation((proceed) => proceed())
     const progress = useProgressStore()

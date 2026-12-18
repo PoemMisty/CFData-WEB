@@ -52,7 +52,7 @@ function clearNsbResults(ctx: NSBActionsContext, notify = true): void {
   results.clearSpeed('nsb')
   // 停止/清空后可能残留上一轮复验结果，一并丢弃，避免下次替换带入脏数据。
   results.clear('reallink')
-  // 清空本页进度卡片、复验卡片与测速失败提示，不影响官方页。
+  // 清空本页进度卡片、复验卡片与测速结束清空提示，不影响官方页。
   progress.resetNsb()
   options.dismissProgress()
   if (notify) {

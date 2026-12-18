@@ -30,7 +30,7 @@ function setup() {
     send,
     guard,
   })
-  return { actions, send, guard, pending }
+  return { actions, send, guard, pending, form }
 }
 
 /** 让 guard 挂起并返回放行函数。 */
@@ -57,29 +57,53 @@ describe('useNsbSpeed 动作级代理守卫', () => {
     expect(send).toHaveBeenCalledWith('speed/start', expect.objectContaining({ ip: '1.1.1.1' }))
   })
 
-  it('speedAll 先经 guard 再发送 speed/batch', () => {
+  it('speedAll 先经 guard 再发送 speed/batch（kind=all）', () => {
     const { actions, send, guard } = setup()
     const proceed = deferGuard(guard)
     actions.speedAll()
     expect(guard).toHaveBeenCalledTimes(1)
     expect(send).not.toHaveBeenCalled()
     proceed()
-    expect(send).toHaveBeenCalledWith('speed/batch', expect.objectContaining({ mode: 'nsb' }))
+    expect(send).toHaveBeenCalledWith(
+      'speed/batch',
+      expect.objectContaining({ mode: 'nsb', kind: 'all', tls: true }),
+    )
   })
 
-  it('speedContinue 先经 guard 再发送 speed/batch', () => {
+  it('speedContinue 先经 guard 再发送 speed/batch（kind=continue）', () => {
     const { actions, send, guard } = setup()
     const proceed = deferGuard(guard)
     actions.speedContinue()
     expect(guard).toHaveBeenCalledTimes(1)
     expect(send).not.toHaveBeenCalled()
     proceed()
-    expect(send).toHaveBeenCalledWith('speed/batch', expect.objectContaining({ mode: 'nsb' }))
+    expect(send).toHaveBeenCalledWith(
+      'speed/batch',
+      expect.objectContaining({ mode: 'nsb', kind: 'continue', tls: true }),
+    )
+  })
+
+  it('speedOne 与批量 payload 携带当前表单 tls（未保存编辑立即生效）', () => {
+    const { actions, send, form, guard, pending } = setup()
+    guard.mockImplementation((proceed) => proceed())
+    form.value = { ...form.value, tls: false }
+    actions.speedOne({ ip: '1.1.1.1', port: '443' } as unknown as NSBResult)
+    expect(send).toHaveBeenCalledWith(
+      'speed/start',
+      expect.objectContaining({ ip: '1.1.1.1', port: 443, mode: 'nsb', tls: false }),
+    )
+    send.mockClear()
+    pending.value = null
+    actions.speedAll()
+    expect(send).toHaveBeenCalledWith(
+      'speed/batch',
+      expect.objectContaining({ mode: 'nsb', kind: 'all', tls: false }),
+    )
   })
 })
 
 describe('useNsbSpeed 失败提示复位', () => {
-  it('单行/批量/继续测速发送成功后清除非标测速失败提示且不影响官方', () => {
+  it('单行/批量/继续测速发送成功后清除非标测速结束清空提示且不影响官方', () => {
     const { actions, guard, pending } = setup()
     guard.mockImplementation((proceed) => proceed())
     const progress = useProgressStore()

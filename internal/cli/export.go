@@ -315,8 +315,9 @@ type speedStageOptions struct {
 	dialer *netx.Dialer
 	// reporter 是阶段与进度输出器。
 	reporter *progressReporter
-	// tls 决定 URL 无 scheme 时的 fallback scheme：官方按 official.port 经
-	// netx.IsTLSPort 判断，非标直接使用 nsb.tls，与 ws 批量测速保持一致。
+	// tls 决定 URL 无 scheme 时的 fallback scheme：CLI 官方详细测试恒按配置的
+	// official.port 经 netx.IsTLSPort 判断（整批共用），非标直接使用 nsb.tls；
+	// WS 批量测速则按每个目标端口逐项判定（有意差异，见 docs/TECHNICAL.md §5.5）。
 	tls bool
 	// stage 是调用方指定的阶段名（官方为「官方测速」、非标为「非标测速」），
 	// 由共享函数统一作为当前进度阶段输出，避免调用方在进入前重复设置。

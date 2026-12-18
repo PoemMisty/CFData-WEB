@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -109,6 +110,29 @@ func TestMenuOfficialSubmenu(t *testing.T) {
 	}
 	if strings.Contains(text, "非标测速 URL") {
 		t.Fatalf("官方菜单不应出现非标字段:\n%s", text)
+	}
+}
+
+// TestOfficialPortField 验证菜单“测试端口”仅接受 13 个官方端口并能写回配置。
+func TestOfficialPortField(t *testing.T) {
+	field := officialPortField()
+	for _, port := range config.OfficialPorts() {
+		cfg := config.Default()
+		if err := field.set(&cfg, strconv.Itoa(port)); err != nil {
+			t.Fatalf("端口 %d 应被接受: %v", port, err)
+		}
+		if cfg.Official.Port != port {
+			t.Fatalf("写回端口 = %d，期望 %d", cfg.Official.Port, port)
+		}
+	}
+	cfg := config.Default()
+	if err := field.set(&cfg, "8444"); err == nil {
+		t.Fatal("非官方端口应被拒绝")
+	} else if !strings.Contains(err.Error(), config.OfficialPortsText()) || strings.Contains(err.Error(), "[") {
+		t.Fatalf("拒绝文案应列出中文顿号分隔的允许端口而非 Go 切片格式，实际 %q", err.Error())
+	}
+	if err := field.set(&cfg, "abc"); err == nil {
+		t.Fatal("非整数应被拒绝")
 	}
 }
 

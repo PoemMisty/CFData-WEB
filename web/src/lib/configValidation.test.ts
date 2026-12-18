@@ -79,9 +79,9 @@ describe('validateConfig', () => {
     expect(result.firstErrorKey).toBeNull()
   })
 
-  it('接受边界值：端口 1/65535、endRow=0、空枚举', () => {
+  it('接受官方 13 端口、endRow=0、空枚举', () => {
     const config = clone()
-    config.official.port = 1
+    config.official.port = 443
     config.nsb.fallbackPort = 65535
     config.output.export.endRow = 0
     config.output.export.format = ''
@@ -106,6 +106,7 @@ describe('validateConfig', () => {
     ['official.threads 为小数', (c) => (c.official.threads = 1.5), 'official.threads'],
     ['official.port 为 0', (c) => (c.official.port = 0), 'official.port'],
     ['official.port 超上界', (c) => (c.official.port = 65536), 'official.port'],
+    ['official.port 非官方端口', (c) => (c.official.port = 8444), 'official.port'],
     ['official.delay 为负', (c) => (c.official.delay = -1), 'official.delay'],
     ['official.speed.threads 为负', (c) => (c.official.speed.threads = -1), 'official.speed.threads'],
     ['official.speed.minMB 为负', (c) => (c.official.speed.minMB = -0.1), 'official.speed.minMB'],

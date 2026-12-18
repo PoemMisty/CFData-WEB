@@ -39,6 +39,8 @@ export default defineConfig({
     command: `npm run build && npx vite preview --host 127.0.0.1 --port ${port} --strictPort`,
     url: baseURL,
     reuseExistingServer: false,
-    timeout: 120_000,
+    // 4 核高并发（如并行 vitest/typecheck，loadavg≈9–11）下 vite build + preview 启动
+    // 可能超过 240s 上限；按极端并发负载留足 360s 余量，避免误报配置超时。
+    timeout: 360_000,
   },
 })

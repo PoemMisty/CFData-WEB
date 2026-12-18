@@ -130,7 +130,7 @@ func TestSelectorStatusLabelsAndExtras(t *testing.T) {
 	}
 }
 
-// TestSelectorPrepareAutoSelect 覆盖 CF 优先与回退规则。
+// TestSelectorPrepareAutoSelect 覆盖内置源优先与回退规则。
 func TestSelectorPrepareAutoSelect(t *testing.T) {
 	cases := []struct {
 		name string
@@ -138,8 +138,8 @@ func TestSelectorPrepareAutoSelect(t *testing.T) {
 		available map[string]bool
 		want      string
 	}{
-		{name: "CF 可用优先", available: map[string]bool{"speed.cloudflare.com": true}, want: DefaultURL},
-		{name: "CF 不可用回退备用源", available: map[string]bool{"speed.okl.abrdns.com": true}, want: OKLURL},
+		{name: "内置可用优先", available: map[string]bool{"speed.okl.abrdns.com": true, "speed.cloudflare.com": true}, want: OKLURL},
+		{name: "内置不可用回退 CF", available: map[string]bool{"speed.cloudflare.com": true}, want: DefaultURL},
 		{name: "全部不可用回退 CF", available: map[string]bool{}, want: DefaultURL},
 	}
 	for _, tc := range cases {
@@ -161,35 +161,40 @@ func TestSelectorPrepareAutoSelect(t *testing.T) {
 	}
 }
 
-// TestSelectorUnknownTreatedUsable 验证未测项在自动选源中视为可用。
+// TestSelectorUnknownTreatedUsable 验证未测项在自动选源中视为可用且内置优先。
 func TestSelectorUnknownTreatedUsable(t *testing.T) {
-	// 仅标记 CF 不可用，备用源保持未测（未知）→ 应选备用源。
+	// CF 已测可用但内置仍未测（未知）→ 未测视为可用，仍优先选内置源。
 	s := NewSelector(nil)
-	s.status[DefaultURL] = false
+	s.status[DefaultURL] = true
 	if got := s.selectAuto(); got != OKLURL {
-		t.Fatalf("selectAuto = %q，期望回退未测的备用源 %q", got, OKLURL)
+		t.Fatalf("selectAuto = %q，期望未测的内置源优先 %q", got, OKLURL)
 	}
 	if !s.availableOrUnknown(OKLURL) {
 		t.Fatal("未测项应视为可用")
 	}
+	// 内置已测不可用而 CF 可用 → 回退 CF。
+	s.status[OKLURL] = false
+	if got := s.selectAuto(); got != DefaultURL {
+		t.Fatalf("selectAuto = %q，期望回退可用 CF %q", got, DefaultURL)
+	}
 }
 
-// TestSelectorResolve 验证非 auto 原样、auto 取选定值、nil 回退 CF。
+// TestSelectorResolve 验证非 auto 原样、auto 取选定值、nil 回退内置源。
 func TestSelectorResolve(t *testing.T) {
 	s := NewSelector(nil)
 	if got := s.Resolve("  custom.example/x  ", nil); got != "custom.example/x" {
 		t.Fatalf("显式地址应去空白原样返回，实际 %q", got)
 	}
-	if got := s.Resolve("auto", nil); got != DefaultURL {
-		t.Fatalf("未 Prepare 的 auto 应回退 CF，实际 %q", got)
+	if got := s.Resolve("auto", nil); got != OKLURL {
+		t.Fatalf("未 Prepare 的 auto 应回退内置源，实际 %q", got)
 	}
-	s.selected = OKLURL
-	if got := s.Resolve("", nil); got != OKLURL {
+	s.selected = DefaultURL
+	if got := s.Resolve("", nil); got != DefaultURL {
 		t.Fatalf("空值应取当前选定值，实际 %q", got)
 	}
 	var nilSel *Selector
-	if got := nilSel.Resolve("auto", nil); got != DefaultURL {
-		t.Fatalf("nil Selector 应回退 CF，实际 %q", got)
+	if got := nilSel.Resolve("auto", nil); got != OKLURL {
+		t.Fatalf("nil Selector 应回退内置源，实际 %q", got)
 	}
 }
 

@@ -24,7 +24,7 @@ import { useProgressStore } from '../stores/progress'
 type ConnectionTone = 'neutral' | 'success' | 'warning' | 'danger' | 'info'
 
 const page = useNsbPage()
-/** 进度/测速失败提示 store（结果区持久提示条）。 */
+/** 进度/测速结束清空提示 store（结果区持久提示条）。 */
 const progress = useProgressStore()
 /** 结果操作弹窗开关。 */
 const exportOpen = ref(false)

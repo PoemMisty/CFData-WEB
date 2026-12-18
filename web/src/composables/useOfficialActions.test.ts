@@ -182,7 +182,7 @@ describe('useOfficialActions 地址库精简', () => {
 })
 
 describe('useOfficialActions 进度与提示重置', () => {
-  it('开始扫描/测试/清空结果会清除官方测速失败提示与官方进度保留，不影响非标', () => {
+  it('开始扫描/测试/清空结果会清除官方测速结束清空提示与官方进度保留，不影响非标', () => {
     const { actions } = setup([scan('1.1.1.1'), scan('2.2.2.2')])
     const progress = useProgressStore()
     const results = useResultsStore()
