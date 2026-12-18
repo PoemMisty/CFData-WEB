@@ -32,7 +32,7 @@ const (
 // cfCountry="SKIPPED"、proxyWarning=false、skipGeoCheck=true（省略 geoCheckOK）。
 // GeoCheckOK 使用指针以便区分“检测失败(false)”与“跳过未检测(省略)”。
 type proxyCountryPayload struct {
-	// CFCountry 是 Cloudflare trace 的 loc 标签；跳过时为 SKIPPED。
+	// CFCountry 是 CF trace 的 loc 标签；跳过时为 SKIPPED。
 	CFCountry string `json:"cfCountry"`
 	// ProxyWarning 表示是否应提示当前可能处于代理/VPN 环境。
 	ProxyWarning bool `json:"proxyWarning"`

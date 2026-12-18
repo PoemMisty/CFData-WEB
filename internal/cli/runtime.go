@@ -132,6 +132,15 @@ type deps struct {
 	detectProxyCountry func(context.Context, *http.Client, string) proxycheck.Detection
 	// updateData 下载并原子写回官方数据文件；默认 defaultUpdateData。
 	updateData func(context.Context, config.File, func(string, ...any)) error
+	// fetchLatestRelease 获取 GitHub 最新 Release 及资产列表；默认 remote.FetchLatestRelease。
+	fetchLatestRelease func(context.Context, *http.Client) (remote.ReleaseInfo, error)
+	// executable 返回当前可执行文件路径；默认 os.Executable。
+	executable func() (string, error)
+	// replaceExecutable 原子替换可执行文件并设置可执行权限；默认 replaceExecutableAtomic。
+	replaceExecutable func(string, []byte) error
+	// restartProcess 以新二进制替换当前进程（argv/环境沿用当前进程）；默认
+	// defaultRestartProcess（仅 Linux 实现；测试注入 fake 避免真的 exec）。
+	restartProcess func(path string, argv, env []string) error
 	// clearCache 清理运行基准目录本地缓存；默认 cache.Clear（基准目录）。
 	clearCache func() model.CacheClearResult
 }
@@ -168,6 +177,10 @@ func defaultDeps() *deps {
 		checkLatest:        remote.CheckLatest,
 		detectProxyCountry: proxycheck.DetectCountry,
 		updateData:         defaultUpdateData,
+		fetchLatestRelease: remote.FetchLatestRelease,
+		executable:         os.Executable,
+		replaceExecutable:  replaceExecutableAtomic,
+		restartProcess:     defaultRestartProcess,
 		clearCache: func() model.CacheClearResult {
 			return cache.Clear("")
 		},

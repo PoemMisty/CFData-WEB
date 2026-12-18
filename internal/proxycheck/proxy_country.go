@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	// TraceURL 是 Cloudflare trace 端点，用于读取 loc 网络地区标签。
+	// TraceURL 是 CF trace 端点，用于读取 loc 网络地区标签。
 	//
 	// 必须使用 www.cloudflare.com 下的 cdn-cgi/trace；speed.cloudflare.com
 	// 是测速 trace，字段与语义不同，不能替代本检测。
@@ -26,7 +26,7 @@ const (
 // Country 是规范化（去空白并转大写）后的 loc 标签；OK 表示是否成功读取到非空
 // loc。Err 仅在失败时非 nil，且文本已脱敏，供调用方写日志，不应直接展示给用户。
 type Detection struct {
-	// Country 是 Cloudflare trace 返回的 loc 标签（大写）。
+	// Country 是 CF trace 返回的 loc 标签（大写）。
 	Country string
 	// OK 表示是否成功解析到非空 loc。
 	OK bool
@@ -54,7 +54,7 @@ func ShouldWarnProxyCountry(country string) bool {
 	return country == "" || (country != "CN" && country != "XX" && country != "T1")
 }
 
-// DetectCountry 使用给定 HTTP 客户端请求 Cloudflare trace 并解析 loc 标签。
+// DetectCountry 使用给定 HTTP 客户端请求 CF trace 并解析 loc 标签。
 //
 // 行为：
 //   - 最多请求 MaxAttempts 次；任一次成功（读到非空 loc）立即返回；
@@ -103,7 +103,7 @@ func detectOnce(ctx context.Context, client *http.Client, userAgent string) (str
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return "", false, fmt.Errorf("Cloudflare trace 状态码 %d", resp.StatusCode)
+		return "", false, fmt.Errorf("CF trace 状态码 %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxTraceBytes))
 	if err != nil {
@@ -114,10 +114,10 @@ func detectOnce(ctx context.Context, client *http.Client, userAgent string) (str
 		if ok && key == "loc" {
 			country := strings.ToUpper(strings.TrimSpace(value))
 			if country == "" {
-				return "", false, errors.New("Cloudflare trace 的 loc 为空")
+				return "", false, errors.New("CF trace 的 loc 为空")
 			}
 			return country, true, nil
 		}
 	}
-	return "", false, errors.New("Cloudflare trace 缺少 loc")
+	return "", false, errors.New("CF trace 缺少 loc")
 }

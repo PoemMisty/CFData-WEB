@@ -120,17 +120,33 @@ func checkLatestAt(ctx context.Context, client *http.Client, endpoint, current s
 	}, nil
 }
 
+// IsDevVersion 报告版本是否为开发版（空串或大小写不敏感的 "dev"）。
+//
+// 开发版没有可比较的发布版本号，自动更新时应视为“需要替换”而不是“已最新”。
+// 该函数无副作用，可安全并发调用。
+func IsDevVersion(v string) bool {
+	t := strings.TrimSpace(v)
+	return t == "" || strings.EqualFold(t, "dev")
+}
+
+// SameVersion 报告两个版本号在规范化后是否相同。
+//
+// 规范化规则：去首尾空白并去掉单个前导 "v"/"V"，因此 "1.2.3" 与 "v1.2.3"
+// 视为同版本。空串与 "dev" 等开发版本不会被特殊处理，调用方需先用
+// IsDevVersion 判断。该函数无副作用，可安全并发调用。
+func SameVersion(a, b string) bool {
+	return normalizeVersion(a) == normalizeVersion(b)
+}
+
 // hasUpdate 判断当前版本是否与最新版本不同。
 //
-// 当前版本去空白后为空或大小写不敏感的 "dev" 时视为开发版，恒返回 false；
-// 否则对两侧去空白并去掉单个前导 "v"/"V" 后比较，避免 "1.2.3" 与 "v1.2.3"
-// 被误判为有更新。
+// 当前版本为开发版（IsDevVersion）时恒返回 false（版本检查接口不提示更新）；
+// 否则按 SameVersion 规范化比较，避免 "1.2.3" 与 "v1.2.3" 被误判为有更新。
 func hasUpdate(current, latest string) bool {
-	current = strings.TrimSpace(current)
-	if current == "" || strings.EqualFold(current, "dev") {
+	if IsDevVersion(current) {
 		return false
 	}
-	return normalizeVersion(current) != normalizeVersion(latest)
+	return !SameVersion(current, latest)
 }
 
 // normalizeVersion 去空白并去掉单个前导 "v"/"V"，用于版本等价比较。

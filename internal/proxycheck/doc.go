@@ -1,8 +1,8 @@
 // Package proxycheck 提供 v1「地区/代理环境探测」的可复用实现。
 //
 // 职责：
-//   - 依据 Cloudflare trace 返回的网络地区标签，给出是否应告警的纯策略判断；
-//   - 通过调用方注入的 *http.Client 请求 Cloudflare trace，解析 loc 行并在
+//   - 依据 CF trace 返回的网络地区标签，给出是否应告警的纯策略判断；
+//   - 通过调用方注入的 *http.Client 请求 CF trace，解析 loc 行并在
 //     同一 ctx 内最多重试 3 次；
 //   - 统一使用 CFData-WEB/<version> 作为 User-Agent，失败原因脱敏后返回。
 //

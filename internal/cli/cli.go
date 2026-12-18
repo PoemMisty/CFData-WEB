@@ -129,6 +129,8 @@ func (a *app) runContext(ctx context.Context, args []string, version string) err
 		return a.runRemoteCommand(ctx, inv.args, version)
 	case cmdCache:
 		return a.runCacheCommand(ctx, inv.args, version)
+	case cmdUpdate:
+		return a.runUpdateCommand(ctx, inv.args, version)
 	case cmdCLI:
 		return a.runCLICommand(ctx, inv.args, version)
 	case cmdWeb:

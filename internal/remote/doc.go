@@ -8,7 +8,11 @@
 //   - DefaultClient：返回带 20s 超时、注入统一内嵌根证书池（仅内嵌 CA，不读取或
 //     回退系统证书池）的独立 *http.Client。
 //   - CheckLatest/FormatVersion：拉取 GitHub `releases/latest` 并格式化版本展示
-//     （`v1.2.3`/`dev`），供 WS `system/version_check` 与 Web/CLI 共用版本检测。
+//     （`v1.2.3`/`dev`），供 WS `system/version_check` 与 Web/CLI 共用版本检测；
+//   - FetchLatestRelease/ReleaseInfo/ReleaseAsset：请求 GitHub `releases/latest`
+//     并解析最新 Release 的 tag、页面地址与可下载资产列表（过滤空名/空地址），
+//     供 Linux `cfdata update` 按名称选择 `cfdata-linux-<arch>` 与同名 `.sha256`
+//     资产；上下文取消/超时保留 errors.Is 语义，其它错误统一脱敏文案。
 //
 // 与 legacy 的 parity：
 //   - GitHub：3 次重试与 attempt 秒退避、GET sha 404→新建、PUT base64、raw URL、

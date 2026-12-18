@@ -24,7 +24,7 @@
 // 与 legacy 的差异：统一 MB/s（见上，含计时起算点差异）；默认窗口 10s、上限 200MiB
 // （official 的 6s/不限由调用方通过 Options 调整）；auto/空地址在 Measure/RunBatch
 // 入口统一回退默认 CF 地址，真正的“可用性自动选源”由 Selector（selector.go）在
-// CLI/WS 构造测速项之前完成：内置源（Cloudflare 官方、speed.okl.abrdns.com）经
+// CLI/WS 构造测速项之前完成：内置源（CF 官方、speed.okl.abrdns.com）经
 // 短探测判定可用性，CF 优先、CF 已测不可用则回退备用源、未测视为可用、两者都不可用
 // 回退 CF；不做 ISP/移动判定；限速连续阈值可配置；Pause 仅在单线程生效；TLS 根证书
 // 与 legacy 差异：全平台仅使用内嵌 ca-certificates.crt，不读取或回退系统证书池

@@ -34,7 +34,7 @@ func speedURLExtras(cfg config.File) []string {
 // prepareSpeedURL 在测速阶段前探测内置源可用性并解析本次实际使用的地址。
 //
 // 显式地址（非 auto/非空）不探测、不打印摘要，去空白后原样返回；仅 auto/空值才
-// 探测并按可用性自动选源（Cloudflare 优先，CF 已测不可用则回退内置备用源，未测
+// 探测并按可用性自动选源（CF 优先，CF 已测不可用则回退内置备用源，未测
 // 视为可用，两者都不可用回退 CF）。探测失败只标记为不可用，不中断任务。探测客户端
 // 经管理面代理并按 5s 超时构造。自动选源时打印 v1 风格的 `测速地址可用性：...` 摘要。
 func (a *app) prepareSpeedURL(ctx context.Context, cfg config.File, sp config.Speed) string {

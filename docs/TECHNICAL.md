@@ -69,7 +69,7 @@ docker/              # 容器入口脚本（data 卷初始化与二进制同步�
 | 文件/目录 | 说明 |
 | --- | --- |
 | `<基准目录>/cfdata-config.json` | 默认配置文件 |
-| `<基准目录>/ips-v4.txt` / `ips-v6.txt` | 官方 IP 段缓存；`compact` 写回 `ips-v4.txt`，`update` 原子写回 |
+| `<基准目录>/ips-v4.txt` / `ips-v6.txt` | 官方 IP 段缓存；`compact` 写回 `ips-v4.txt`，菜单「更新」/`cfdata update` 数据下载后原子写回 |
 | `<基准目录>/locations.json` | 位置数据缓存（缺失时按需下载并缓存） |
 | `<基准目录>/assets/locations.json` | 入库种子位置数据（优先读取） |
 | `<基准目录>/assets/GeoLite2-ASN.mmdb` | ASN 数据库种子/手动放置位置（优先读取） |
@@ -121,8 +121,9 @@ docker/              # 容器入口脚本（data 卷初始化与二进制同步�
   使用系统根证书池来源或回退；`internal/netx` 保留可测试 seam，统一的
   `TLSConfig` 与所有 HTTP transport/探针使用同一根证书池。
 - **下载大小约束**：官方 IP 列表下载（`internal/scan` 的 `FileOrURLSource` 与 CLI
-  `update`）响应体上限 8 MiB，超限直接报错且不截断写回缓存；位置数据上限 4 MiB，
-  ASN 数据库上限 64 MiB，NSB 输入/上传与后端最近 CSV 读取上限 8 MiB。
+  `update` 数据下载）响应体上限 8 MiB，超限直接报错且不截断写回缓存；位置数据上限
+  4 MiB，ASN 数据库上限 64 MiB，NSB 输入/上传与后端最近 CSV 读取上限 8 MiB。
+  `cfdata update`（仅 Linux）下载新二进制上限 256 MiB、`.sha256` 校验文件上限 4 KiB。
 - 内嵌根证书包不入库，任何 Go 编译/测试/构建前必须先执行 `./scripts/fetch-ca.sh`。
 
 ### 3.4 管理面代理
@@ -167,6 +168,9 @@ cfdata cache clear
 cfdata remote --target github --file cfdata-results.csv \
   --token-file /opt/cfdata/github-token \
   --config /opt/cfdata/cfdata-config.json
+
+# 仅 Linux：从 GitHub 最新 Release 校验 SHA-256 后更新二进制与数据
+cfdata update --skip-geo --config /opt/cfdata/cfdata-config.json
 ```
 
 说明：
@@ -175,8 +179,24 @@ cfdata remote --target github --file cfdata-results.csv \
   绿色加粗 ANSI，作者行 `作者：PoemMisty` 与版本行保持默认色，与 Web 启动横幅/V1
   对齐；`runtime.noColor` 与全局 `--no-color`（显式 `--no-color=false` 可覆盖配置
   true）控制是否禁用标题颜色。
-- 菜单「更新」与 `cfdata update` 仅刷新 `ips-v4`、`ips-v6`、`locations`，**不刷新
-  ASN 数据库**；ASN 仅在非标扫描缺失时自动下载（失败降级为空，扫描继续）。
+- 菜单「更新」仅刷新 `ips-v4`、`ips-v6`、`locations`，**不刷新 ASN 数据库**；ASN
+  仅在非标扫描缺失时自动下载（失败降级为空，扫描继续）。
+- `cfdata update`（**仅 Linux**；其它系统不注册该子命令，也不在帮助/可用子命令中
+  展示）：加载配置并套用显式全局参数（仅内存副本、不写盘），使用配置代理/DNS/
+  内嵌 CA 的管理面客户端（元数据 20s、二进制下载 5 分钟超时）。经 GitHub
+  `releases/latest` 获取 tag 与资产，按 `runtime.GOARCH` 选择
+  `cfdata-linux-amd64`/`cfdata-linux-arm64` 及同名 `.sha256`（仅支持 amd64/arm64，
+  其它架构明确报不支持）；`.sha256` 须严格为 64 位十六进制哈希，二进制下载上限
+  256 MiB、校验文件 4 KiB，缺失/非法/不一致即拒绝替换并非零退出。校验通过后解析
+  当前可执行文件真实路径（处理符号链接），在同目录临时文件写入、`Sync`、
+  `Chmod(0755)`、关闭并 `os.Rename` 原子覆盖，失败清理临时文件。当前版本为空/
+  `dev` 视为开发版仍替换并提示；其它版本规范化后与最新 tag 相同则跳过二进制替换，
+  但照常刷新数据（同样不刷新 ASN）。二进制实际替换且全部步骤成功时：TTY 下询问
+  `是否立即重启以启用新版本？[y/N]: `，确认后以当前参数/环境 `syscall.Exec` 启动
+  新二进制；非 TTY 或选择否打印“重启后生效”，不自动重启。二进制已替换但数据更新
+  失败时不询问/不自动重启，仅提示手动重启并返回非零；任一步骤失败最终非零退出，
+  错误由 main 单次输出（函数内不重复打印已返回错误），文本脱敏（剥离 URL userinfo
+  与查询串），不输出响应体或凭据。
 - 非标链路复验默认关闭：`nsb.relink` 默认 `false`，CLI `cfdata nsb`/`cli run` 仅在
   显式 `nsb.relink=true` 时于扫描后自动复验；Web/非标页仍为手动「链路复验」按钮。
   `nsb.relinkHost` 默认/内置代号 `auto`，后端解析为实际内置探针域名
@@ -233,7 +253,7 @@ cfdata remote --target github --file cfdata-results.csv \
   （避免把 IPv4 首段误当端口）；单列根路径 URL 仍作扫描目标，非根路径触发下载
   （下载源主机按上述规则校验），显式下载失败仍返回错误。
 - 地区/代理环境探测：`official`、`nsb`、`cli run` 执行前经管理面代理探测网络地区
-  标签（Cloudflare trace，最多 3 次、7s 超时）；`compact`、`remote` 不探测。
+  标签（CF trace，最多 3 次、7s 超时）；`compact`、`remote` 不探测。
   TTY 下检测到代理/VPN 环境会要求输入 `y` 继续（默认 `n`）；非 TTY 无输入同样
   取消。确认跳过用 `--skip-geo` 或 `runtime.skipGeo=true`。`web` 与 `--help` /
   `--version` 不触发检测。无人值守必须加 `--skip-geo`。

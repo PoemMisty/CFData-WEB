@@ -332,7 +332,7 @@ export interface LogDownloadResultPayload {
 
 /** system/proxy_country 请求/下行负载。 */
 export interface ProxyCountryPayload {
-  /** Cloudflare trace 的 loc 标签；跳过检测时为 SKIPPED。 */
+  /** CF trace 的 loc 标签；跳过检测时为 SKIPPED。 */
   cfCountry: string
   /** 是否应提示当前可能处于代理/VPN 环境。 */
   proxyWarning: boolean

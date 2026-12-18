@@ -12,14 +12,14 @@ import (
 
 // proxyCountryTimeout 是一次地区/代理检测的整体超时，与 v1 的 7s 一致。
 //
-// 该超时覆盖最多 3 次 Cloudflare trace 请求；到时即取消剩余重试并按检测失败处理。
+// 该超时覆盖最多 3 次 CF trace 请求；到时即取消剩余重试并按检测失败处理。
 const proxyCountryTimeout = 7 * time.Second
 
 // ensureProxyCountry 在会执行任务/网络操作前检测网络地区标签并按需确认。
 //
 // 行为对齐 v1：
 //   - cfg.Runtime.SkipGeo 为 true 时打印跳过提示并直接放行；
-//   - 否则经管理面代理（cfg.Network.Proxy）构造 7s 超时客户端，调用 Cloudflare
+//   - 否则经管理面代理（cfg.Network.Proxy）构造 7s 超时客户端，调用 CF
 //     trace 检测；标签属于 {CN, XX, T1} 时静默放行；
 //   - 命中告警或检测失败时打印警告并读取 y/n，仅显式 y 放行；
 //   - 取消时返回“已取消：当前网络环境标签为 ...”错误，由 main 以非零码退出。

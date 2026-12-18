@@ -46,7 +46,7 @@ type StatusPayload struct {
 
 // Selector 是测速地址可用性探测与自动选源的实例级持有者。
 //
-// 无包级可变状态；Ensure/Prepare/Resolve/Status 可并发调用。两个内置源（Cloudflare
+// 无包级可变状态；Ensure/Prepare/Resolve/Status 可并发调用。两个内置源（CF
 // 官方、speed.okl.abrdns.com）在 Ensure 中并行探测且只探测未测项，未测（未知）在
 // 自动选源中等价于可用。自定义 extras 仅参与 Status 展示（标记未测），不探测、
 // 不参与自动选源。不进行 ISP 探测或移动判定。
@@ -62,7 +62,7 @@ type Selector struct {
 	ready bool
 	// status 记录内置地址的探测结果（url → 是否可用）。
 	status map[string]bool
-	// selected 是当前自动选源结果（默认 Cloudflare）。
+	// selected 是当前自动选源结果（默认 CF）。
 	selected string
 }
 
@@ -151,8 +151,8 @@ func (s *Selector) Ensure(ctx context.Context, extras []string) {
 
 // Prepare 执行 Ensure 并按可用性设定自动选源默认值。
 //
-// 规则：Cloudflare 优先；CF 已测不可用则取 speed.okl.abrdns.com（若可用或未测）；
-// 两者都不可用时回退 Cloudflare。不进行 ISP 探测。extras 仅参与 Status 展示。
+// 规则：CF 优先；CF 已测不可用则取 speed.okl.abrdns.com（若可用或未测）；
+// 两者都不可用时回退 CF。不进行 ISP 探测。extras 仅参与 Status 展示。
 // 返回值为本次选定的默认地址。
 func (s *Selector) Prepare(ctx context.Context, extras []string) string {
 	if s == nil {
@@ -169,7 +169,7 @@ func (s *Selector) Prepare(ctx context.Context, extras []string) string {
 // Resolve 把用户输入的测速地址解析为实际使用地址。
 //
 // 非 auto/空值原样返回（去首尾空白），不做可用性探测或改写；auto/空值返回当前
-// 自动选源结果，未 Prepare 过时为 Cloudflare。extras 仅保留签名一致性，不参与。
+// 自动选源结果，未 Prepare 过时为 CF。extras 仅保留签名一致性，不参与。
 func (s *Selector) Resolve(raw string, extras []string) string {
 	value := strings.TrimSpace(raw)
 	if !IsAutoURL(value) {
@@ -179,7 +179,7 @@ func (s *Selector) Resolve(raw string, extras []string) string {
 	return s.Selected()
 }
 
-// Selected 返回当前自动选源地址；未设置或 Selector 为 nil 时回退 Cloudflare。
+// Selected 返回当前自动选源地址；未设置或 Selector 为 nil 时回退 CF。
 func (s *Selector) Selected() string {
 	if s == nil {
 		return DefaultURL

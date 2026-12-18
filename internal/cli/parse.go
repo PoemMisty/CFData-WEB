@@ -25,6 +25,8 @@ const (
 	cmdRemote = "remote"
 	// cmdCache 是本地缓存清理子命令（cache clear）。
 	cmdCache = "cache"
+	// cmdUpdate 是 Linux 自动更新子命令（二进制 + 数据）；非 Linux 不暴露。
+	cmdUpdate = "update"
 	// cmdHelp 是顶层帮助子命令。
 	cmdHelp = "help"
 	// cmdVersion 表示顶层 --version 请求。
@@ -67,9 +69,22 @@ func parseInvocation(args []string) (invocation, error) {
 	switch args[0] {
 	case cmdWeb, cmdCLI, cmdOfficial, cmdNSB, cmdCompact, cmdRemote, cmdCache:
 		return invocation{command: args[0], args: args[1:]}, nil
-	default:
-		return invocation{}, fmt.Errorf("未知子命令 %q（可用: web、cli、official、nsb、compact、remote、cache）", args[0])
+	case cmdUpdate:
+		// 自动更新仅 Linux 支持；其它平台按未知子命令处理，不出现在可用列表中。
+		if updateSupported() {
+			return invocation{command: cmdUpdate, args: args[1:]}, nil
+		}
 	}
+	return invocation{}, fmt.Errorf("未知子命令 %q（可用: %s）", args[0], availableCommandList())
+}
+
+// availableCommandList 返回当前平台可用子命令的展示文本（以顿号分隔）。
+func availableCommandList() string {
+	commands := []string{cmdWeb, cmdCLI, cmdOfficial, cmdNSB, cmdCompact, cmdRemote, cmdCache}
+	if updateSupported() {
+		commands = append(commands, cmdUpdate)
+	}
+	return strings.Join(commands, "、")
 }
 
 // globalFlags 汇聚所有子命令共享的全局参数值。
@@ -159,6 +174,9 @@ func (a *app) printTopHelp(version string) {
 	a.printf("  cfdata compact [全局参数]                    精简本地 IPv4 地址库\n")
 	a.printf("  cfdata remote [参数] [全局参数]              上传指定文件\n")
 	a.printf("  cfdata cache clear                          清理运行基准目录本地缓存（忽略全局参数，不影响配置）\n")
+	if updateSupported() {
+		a.printf("  cfdata update [全局参数]                    更新二进制与数据（仅 Linux；校验 SHA-256 后原子替换）\n")
+	}
 	a.printf("  cfdata help | --help | --version             显示帮助或版本\n\n")
 	a.printf("全局参数（可放在子命令之后）:\n")
 	a.printf("  --config 路径      配置文件路径（默认 %s）\n", config.DefaultPath())

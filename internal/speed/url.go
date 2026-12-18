@@ -10,12 +10,12 @@ import (
 // 内置测速地址常量。
 //
 // 这些地址不含 scheme，实际协议由调用方根据目标端口或 TLS 开关以 fallbackScheme
-// 决定（见 ParseURL）。顺序即 CandidateURLs 返回顺序：默认（Cloudflare 官方）与
+// 决定（见 ParseURL）。顺序即 CandidateURLs 返回顺序：默认（CF 官方）与
 // 备用测速源。
 const (
 	// AutoURL 是“自动选择”的占位值。
 	AutoURL = "auto"
-	// DefaultURL 是默认的 Cloudflare 官方测速地址。
+	// DefaultURL 是默认的 CF 官方测速地址。
 	DefaultURL = "speed.cloudflare.com/__down?bytes=99999999"
 	// OKLURL 是备用测速源（speed.okl.abrdns.com），作为 CF 不可用时的回退候选。
 	OKLURL = "speed.okl.abrdns.com"
